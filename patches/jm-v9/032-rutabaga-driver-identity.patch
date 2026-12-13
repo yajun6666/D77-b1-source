@@ -1,0 +1,9 @@
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -1,6 +1,6 @@
+-   snprintf(properties->driverName, VK_MAX_DRIVER_NAME_SIZE, "panvk");
++   snprintf(properties->driverName, VK_MAX_DRIVER_NAME_SIZE, "rutabaga");
+    snprintf(properties->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
+-            "Mesa " PACKAGE_VERSION MESA_GIT_SHA1);
++            "rutabaga / PanVK / Mesa " PACKAGE_VERSION MESA_GIT_SHA1);

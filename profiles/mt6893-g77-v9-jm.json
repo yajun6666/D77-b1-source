@@ -1,0 +1,12 @@
+{
+  "profile": "mt6893-g77-v9-jm",
+  "device": "vivo S17t (V2282A)",
+  "soc": "MediaTek MT6893 / Dimensity 8050",
+  "gpu": "Mali-G77 MC9",
+  "gpuId": "0x90800011",
+  "panArch": 9,
+  "frontend": "JM",
+  "kernelInterface": "mali_kbase",
+  "kbaseUapi": "11.31",
+  "status": "Profile added for source bring-up. This source branch has not yet been built or installed on the device."
+}
