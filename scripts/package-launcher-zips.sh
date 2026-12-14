@@ -38,7 +38,13 @@ sha = hashlib.sha256(data).hexdigest()
 pkgver = ver.removeprefix("v")
 ident = identity(data)
 upstream = bool(ident and ident["style"] == "upstream")
-if upstream:
+rutabaga = bool(ident and ident["style"] == "rutabaga")
+if rutabaga:
+    name = title = ident["packageName"]
+    drvver = ident["driverInfo"]
+    base = f"Experimental Mesa PanVK for Mali via kbase, {ident['release']}."
+    zipstem = f"rutabaga-{tag}-{ver}-{ident['sha8']}"
+elif upstream:
     name = ident["packageName"]
     drvver = ident["driverInfo"]
     title = f"{ident['displayName']} (git-{ident['gitSha']})"
@@ -50,7 +56,7 @@ else:
     title = f"PanVK-kbase {label}"
     base = f"PanVK (Mesa) Vulkan driver for Mali v10+ CSF via kbase, {label} build."
     zipstem = f"PanVK-Kbase-Android-{ver}-{mesa8}"
-check = drvver if upstream else f"PanVK-kbase {label}"
+check = drvver if upstream or rutabaga else f"PanVK-kbase {label}"
 # launcher -> (package id for abs path, minApi, description tail, libname, wrapper-style extras)
 L = {
  "adrenotools": dict(minApi=29, desc="Generic adrenotools package.", lib="libvulkan_panfrost.so", app=None),
@@ -69,7 +75,11 @@ for key, c in L.items():
         desc = f"{base} Package for {key} ({app}); see README-{key}.txt for the direct-ICD (no wrapper) setting."
     else:
         desc = f"{base} {c['desc']}"
-    meta = {"schemaVersion":1,"name":name,"description":desc,"author":"panvk-kbase-android",
+    # GameHub lists only the package name. Keep previously imported builds selectable.
+    display = name
+    if key == "gamehub" and rutabaga and ident["release"].startswith("mt6893-g77-"):
+        display = "rutabaga G77 " + ident["release"].removeprefix("mt6893-g77-")
+    meta = {"schemaVersion":1,"name":display,"description":desc,"author":"panvk-kbase-android",
             "packageVersion":pkgver,"vendor":"Mesa","driverVersion":drvver,"minApi":c["minApi"],
             "libraryName":c["lib"]}
     files = {c["lib"]: data,

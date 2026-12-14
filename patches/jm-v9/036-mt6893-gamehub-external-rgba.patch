@@ -1,0 +1,106 @@
+Subject: android: import CPU-readable MT6893 GameHub RGBA frames
+
+When mapper metadata is unavailable, verify the plane layout with the public
+NDK API and require a tightly sized DMA buffer. Do not use the owned-buffer
+cookie probe on external images. Reject other formats, usages and platforms.
+
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -783,6 +783,72 @@
+    return VK_SUCCESS;
+ }
+ 
++/* MT6893 GameHub presents through external RGBA8 buffers. The vendor
++ * Mapper4 implementation is not available to regular app processes. */
++static bool
++mt6893_cpu_rgba_layout(struct AHardwareBuffer *ahb,
++                       const AHardwareBuffer_Desc *d,
++                       const native_handle_t *handle,
++                       VkImageDrmFormatModifierExplicitCreateInfoEXT *out,
++                       VkSubresourceLayout *layouts, int max_planes)
++{
++#if defined(__ANDROID__) && __ANDROID_API__ >= 29
++   char platform[PROP_VALUE_MAX];
++   const uint64_t usage = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN |
++                          AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN |
++                          AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
++                          AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT |
++                          AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
++   if (d->usage != usage || d->format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM ||
++       d->layers != 1 || !d->width || !d->height || d->stride < d->width ||
++       d->stride > UINT32_MAX / 4 || !handle || handle->numFds < 1 ||
++       max_planes < 1 || __system_property_get("ro.board.platform", platform) <= 0 ||
++       strcmp(platform, "mt6893"))
++      return false;
++
++   const uint32_t pitch = d->stride * 4;
++   const uint64_t bytes = (uint64_t)pitch * d->height;
++   off_t size = -1;
++   for (int i = 0; i < handle->numFds && size <= 0; i++)
++      size = lseek(handle->data[i], 0, SEEK_END);
++   if (size <= 0 || (uint64_t)size != bytes) {
++      mesa_logw("MT6893 AHB size mismatch: %lld expected %" PRIu64,
++                (long long)size, bytes);
++      return false;
++   }
++
++   AHardwareBuffer_Planes planes = {0};
++   int rc = AHardwareBuffer_lockPlanes(ahb, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN,
++                                       -1, NULL, &planes);
++   if (rc != 0) {
++      mesa_logw("MT6893 AHB lockPlanes failed: %d", rc);
++      return false;
++   }
++   bool valid = planes.planeCount == 1 && planes.planes[0].data &&
++                planes.planes[0].pixelStride == 4 &&
++                planes.planes[0].rowStride == pitch;
++   rc = AHardwareBuffer_unlock(ahb, NULL);
++   if (rc || !valid) {
++      mesa_logw("MT6893 AHB invalid planes=%u pixel=%u row=%u unlock=%d",
++                planes.planeCount, planes.planes[0].pixelStride,
++                planes.planes[0].rowStride, rc);
++      return false;
++   }
++
++   *out = (VkImageDrmFormatModifierExplicitCreateInfoEXT) {
++      .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
++      .drmFormatModifier = DRM_FORMAT_MOD_LINEAR,
++      .drmFormatModifierPlaneCount = 1,
++      .pPlaneLayouts = layouts,
++   };
++   layouts[0] = (VkSubresourceLayout) { .rowPitch = pitch };
++   mesa_logi("MT6893 AHB verified RGBA8 %ux%u pitch=%u", d->width, d->height, pitch);
++   return true;
++#else
++   return false;
++#endif
++}
++
+ VkResult
+ vk_android_get_ahb_layout(
+    struct AHardwareBuffer *ahardware_buffer,
+@@ -803,6 +869,11 @@
+ 
+    VkResult result = vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
+                                                        out_layouts, max_planes);
++   if (result == VK_ERROR_INVALID_EXTERNAL_HANDLE &&
++       ahardware_buffer != vk_android_owned_ahb &&
++       mt6893_cpu_rgba_layout(ahardware_buffer, &description, handle, out,
++                              out_layouts, max_planes))
++      return VK_SUCCESS;
+    if (result == VK_ERROR_INVALID_EXTERNAL_HANDLE)
+       result = vk_android_probe_linear_ahb(ahardware_buffer, &description,
+                                            handle, out, out_layouts, max_planes);
+diff --git a/src/android_stub/nativewindow_stub.cpp b/src/android_stub/nativewindow_stub.cpp
+--- a/src/android_stub/nativewindow_stub.cpp
++++ b/src/android_stub/nativewindow_stub.cpp
+@@ -114,6 +114,8 @@
+ int32_t ANativeWindow_setBuffersGeometry(ANativeWindow *window, int32_t width, int32_t height, int32_t format) { return 0; }
+ int32_t ANativeWindow_lock(ANativeWindow *window, ANativeWindow_Buffer *outBuffer, ARect *inOutDirtyBounds) { return 0; }
+ int32_t ANativeWindow_unlockAndPost(ANativeWindow *window) { return 0; }
++int AHardwareBuffer_lockPlanes(AHardwareBuffer *buffer, uint64_t usage, int32_t fence,
++                               const ARect *rect, AHardwareBuffer_Planes *planes) { return -1; }
+ int32_t AHardwareBuffer_lock(AHardwareBuffer *buffer, uint64_t usage, int32_t fence, const ARect *rect, void **outVirtualAddress) { return 0; }
+ int32_t AHardwareBuffer_unlock(AHardwareBuffer *buffer, int32_t *fence) { return 0; }
+ }

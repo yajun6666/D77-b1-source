@@ -19,8 +19,7 @@ fi
 
 "$ROOT/scripts/apply-patches.sh" --profile "$PROFILE" --mesa "$MESA"
 
-export LD_LIBRARY_PATH=/var/tmp/panvk/llvm22/usr/lib
-export HOST_TOOLS="$ROOT/tmp/rel9/src/build/host-tools/bin"
+# Let build-android bootstrap matching host tools unless the caller supplied them.
 export MESA BDIR="$V/build-$TAG" DDIR="$V/dist-$TAG"
 mkdir -p "$DDIR"
 "$ROOT/scripts/build-android.sh" --profile "$PROFILE"

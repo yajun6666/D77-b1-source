@@ -1,0 +1,63 @@
+Subject: panvk: trim only the five BO pools present in the JM v9 stack
+
+csf-v11/226 assumes the geometry pool added by the optional jm-v7-wip
+series. Keep the history size and the pool enumeration in sync without it.
+
+diff --git a/src/panfrost/vulkan/panvk_cmd_pool.c b/src/panfrost/vulkan/panvk_cmd_pool.c
+index 7306fe8..93b3d84 100644
+--- a/src/panfrost/vulkan/panvk_cmd_pool.c
++++ b/src/panfrost/vulkan/panvk_cmd_pool.c
+@@ -78,8 +78,8 @@ panvk_DestroyCommandPool(VkDevice _device, VkCommandPool commandPool,
+ }
+ 
+ /* csf-v11 220: vkResetCommandPool(RELEASE_RESOURCES) and
+- * vkTrimCommandPool free the pool's BO free lists (desc, varying, TLS, CS,
+- * GS slabs) and the cached push sets. Before, the free lists only grew.
++ * vkTrimCommandPool free the pool's BO free lists (desc, varying, TLS, CS
++ * slabs) and the cached push sets. Before, the free lists only grew.
+  */
+ static bool
+ panvk_cmd_pool_trim_enabled(void)
+@@ -127,8 +127,6 @@ panvk_cmd_pool_autotrim_enabled(struct panvk_device *dev)
+    return v && pan_arch(pdev->kmod.dev->props.gpu_id) >= 10;
+ }
+ 
+-#define PANVK_CMD_POOL_BO_POOLS 6
+-
+ /* csf-v11 231: 226 kept only what the last reset gave back (+25%), so a pool
+  * whose recordings vary in size freed BOs at a light reset and allocated
+  * them again at the next heavy one: 656k BOs / 41.9 GB in 6 min of
+@@ -154,9 +152,8 @@ panvk_cmd_pool_bo_pools(struct panvk_cmd_pool *pool,
+    out[0] = &pool->cs_bo_pool;
+    out[1] = &pool->desc_bo_pool;
+    out[2] = &pool->varying_bo_pool;
+-   out[3] = &pool->gs_bo_pool;
+-   out[4] = &pool->tls_bo_pool;
+-   out[5] = &pool->tls_big_bo_pool;
++   out[3] = &pool->tls_bo_pool;
++   out[4] = &pool->tls_big_bo_pool;
+ }
+ 
+ static void
+diff --git a/src/panfrost/vulkan/panvk_cmd_pool.h b/src/panfrost/vulkan/panvk_cmd_pool.h
+index 62e55fb..2106443 100644
+--- a/src/panfrost/vulkan/panvk_cmd_pool.h
++++ b/src/panfrost/vulkan/panvk_cmd_pool.h
+@@ -10,6 +10,8 @@
+ 
+ #include "panvk_mempool.h"
+ 
++#define PANVK_CMD_POOL_BO_POOLS 5
++
+ struct panvk_cmd_pool {
+    struct vk_command_pool vk;
+    struct panvk_bo_pool cs_bo_pool;
+@@ -22,7 +24,7 @@ struct panvk_cmd_pool {
+     * each free list got back at one reset, in this window of resets and the
+     * previous one. */
+    struct {
+-      uint32_t cur[6], prev[6];
++      uint32_t cur[PANVK_CMD_POOL_BO_POOLS], prev[PANVK_CMD_POOL_BO_POOLS];
+       uint32_t resets;
+    } autotrim;
+ };

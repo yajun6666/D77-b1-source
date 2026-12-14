@@ -1,0 +1,125 @@
+Subject: panvk/jm: identify active G77 devices and offer finite HDR writes
+
+An over-range draw into R11G11B10 writes +Inf on MT6893. Allow games
+sensitive to non-finite bloom inputs to opt into finite opaque writes.
+Keep native conversion by default, including the fixed-function path.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -1828,6 +1828,13 @@
+    panvk_arch_dispatch_ret(arch, create_device, result, physical_device,
+                            pCreateInfo, pAllocator, pDevice);
+ 
++   if (result == VK_SUCCESS &&
++       physical_device->model->gpu_prod_id == PAN_PROD_ID(9, 0, 0)) {
++      mesa_logi("vkCreateDevice OK: %s / %s",
++                physical_device->vk.properties.deviceName,
++                physical_device->vk.properties.driverInfo);
++   }
++
+    return result;
+ }
+ 
+diff --git a/src/panfrost/vulkan/panvk_vX_blend.c b/src/panfrost/vulkan/panvk_vX_blend.c
+--- a/src/panfrost/vulkan/panvk_vX_blend.c
++++ b/src/panfrost/vulkan/panvk_vX_blend.c
+@@ -22,13 +22,38 @@
+ #include "panvk_shader.h"
+ 
+ #if PAN_ARCH == 9
++#include "pan_model.h"
+ #include "util/u_debug.h"
++DEBUG_GET_ONCE_BOOL_OPTION(g77_finite_hdr, "PANVK_G77_FINITE_HDR", false)
++
++static bool
++g77_limit_hdr(nir_builder *b, nir_instr *instr, UNUSED void *data)
++{
++   if (instr->type != nir_instr_type_intrinsic)
++      return false;
++
++   nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++   if (intr->intrinsic != nir_intrinsic_blend_pan)
++      return false;
++
++   b->cursor = nir_before_instr(instr);
++   nir_def *color = intr->src[2].ssa;
++   nir_def *rg = nir_imm_floatN_t(b, 65024.0, color->bit_size);
++   nir_def *blue = nir_imm_floatN_t(b, 64512.0, color->bit_size);
++   nir_def *limit = nir_vec4(b, rg, rg, blue, nir_channel(b, color, 3));
++   /* Ordered comparison leaves NaNs alone. */
++   nir_src_rewrite(&intr->src[2],
++                   nir_bcsel(b, nir_flt(b, limit, color), limit, color));
++   return true;
++}
++
+ DEBUG_GET_ONCE_OPTION(v9_rt128, "PANVK_V9_RT128", NULL)
+ #endif
+ 
+ struct panvk_blend_shader_key {
+    enum panvk_meta_object_key_type type;
+    struct pan_blend_shader_key info;
++   bool finite_hdr;
+ };
+ 
+ static bool
+@@ -56,12 +81,13 @@
+ get_blend_shader(struct panvk_device *dev,
+                  const struct pan_blend_state *state,
+                  nir_alu_type src0_type, nir_alu_type src1_type,
+-                 unsigned rt, uint64_t *shader_addr)
++                 unsigned rt, bool finite_hdr, uint64_t *shader_addr)
+ {
+    struct panvk_physical_device *pdev =
+       to_panvk_physical_device(dev->vk.physical);
+    struct panvk_blend_shader_key key = {
+       .type = PANVK_META_OBJECT_KEY_BLEND_SHADER,
++      .finite_hdr = finite_hdr,
+       .info = {
+          .format = state->rts[rt].format,
+          .src0_type = src0_type,
+@@ -76,7 +102,7 @@
+    };
+    struct panvk_internal_shader *shader;
+ 
+-   assert(state->logicop_enable || state->alpha_to_one ||
++   assert(finite_hdr || state->logicop_enable || state->alpha_to_one ||
+           !pan_blend_is_opaque(state->rts[rt].equation));
+    assert(state->rts[rt].equation.color_mask != 0);
+ 
+@@ -88,6 +114,12 @@
+    nir_shader *nir =
+       GENX(pan_blend_create_shader)(state, src0_type, src1_type, rt);
+    PAN_NIR_SET_BLAKE3_INTERNAL(nir, &key);
++
++#if PAN_ARCH == 9
++   if (finite_hdr)
++      NIR_PASS(_, nir, nir_shader_instructions_pass, g77_limit_hdr,
++               nir_metadata_control_flow, NULL);
++#endif
+ 
+    NIR_PASS(_, nir, nir_shader_instructions_pass, lower_load_blend_const,
+             nir_metadata_control_flow, NULL);
+@@ -379,12 +411,20 @@
+ 
+       blend_info->any_dest_read |= pan_blend_reads_dest(rt->equation);
+ 
+-      if (blend_needs_shader(&bs, i, &ff_blend_constant)) {
++      bool finite_hdr = false;
++#if PAN_ARCH == 9
++      finite_hdr = rt->format == PIPE_FORMAT_R11G11B10_FLOAT &&
++                   !bs.logicop_enable && pan_blend_is_opaque(rt->equation) &&
++                   to_panvk_physical_device(dev->vk.physical)->model->gpu_prod_id ==
++                      PAN_PROD_ID(9, 0, 0) &&
++                   debug_get_option_g77_finite_hdr();
++#endif
++      if (finite_hdr || blend_needs_shader(&bs, i, &ff_blend_constant)) {
+          nir_alu_type src0_type = fs_info->bifrost.blend[loc].type;
+          nir_alu_type src1_type = fs_info->bifrost.blend_src1_type;
+ 
+          VkResult result = get_blend_shader(dev, &bs, src0_type, src1_type,
+-                                            i, &blend_shaders[i]);
++                                            i, finite_hdr, &blend_shaders[i]);
+          if (result != VK_SUCCESS)
+             return result;
+ 

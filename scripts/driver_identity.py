@@ -26,6 +26,14 @@ LEGACY = re.compile(rb"PanVK-kbase ([^\x00]*?) \(Mesa (\d+\.\d+\.\d+[-.0-9A-Za-z
 
 
 def identity(data):
+    # The FPS header also includes the release. Match the full driverInfo.
+    for entry in LEGACY.finditer(data):
+        prefix = b"rutabaga / "
+        if data[max(0, entry.start() - len(prefix)):entry.start()] == prefix:
+            rel, ver, sha = (g.decode() for g in entry.groups())
+            return {"style": "rutabaga", "driverInfo": prefix.decode() + entry[0][:-1].decode(),
+                    "mesaVersion": ver, "gitSha": sha, "sha8": sha[:8], "release": rel,
+                    "displayName": "rutabaga", "packageName": "rutabaga"}
     m = UPSTREAM.search(data)
     if m:
         info, ver, sha = (g.decode() for g in m.groups())

@@ -45,7 +45,8 @@ t = t.replace('[properties]', '[properties]\n' + line, 1)
 open(p, 'w').write(t)
 EOF
 fi
-export PKG_CONFIG_PATH="$DEPS_PCDIR:${PKG_CONFIG_PATH:-}"
+# Native SPIRV-Tools in PKG_CONFIG_PATH would leak x86 libraries into arm64.
+export PKG_CONFIG_PATH="$DEPS_PCDIR"
 mkdir -p "$DDIR"
 # Legacy opt-in: PANVK_KBASE_RELEASE=<name> sets the release string reported in driverInfo on trees up to
 # rc5g-114 (patch csf-v11/099: "PanVK-kbase <name> (Mesa ...)"). Trees with jm-v7-wip 0120 report

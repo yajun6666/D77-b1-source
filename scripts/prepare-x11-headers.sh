@@ -7,6 +7,7 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/work/android-deps-x11}"
 INC="${X11_INCLUDE:-/usr/include}"
+[ -f "$INC/xcb/shm.h" ] || { echo "missing $INC/xcb/shm.h (libxcb-shm0-dev)" >&2; exit 1; }
 [ -f "$INC/xcb/xcb.h" ] && [ -f "$INC/X11/Xlib-xcb.h" ] && [ -f "$INC/X11/xshmfence.h" ] || {
   echo "need host libxcb, libx11 and libxshmfence headers under $INC" >&2; exit 1; }
 rm -rf "$OUT"; mkdir -p "$OUT/include" "$OUT/lib/pkgconfig"

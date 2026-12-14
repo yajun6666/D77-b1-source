@@ -1,0 +1,15 @@
+Subject: panvk: make the wait label valid C11 for Android NDK Clang
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 2769a2f..f3c2906 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -854,7 +854,7 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                                   cs_fault_hi, cs_fault_lo);
+       }
+ 
+-   kbase_wait_continue:
++   kbase_wait_continue:; /* C11 requires a statement before a declaration. */
+ 
+       int64_t now = os_time_get_nano();
+ 

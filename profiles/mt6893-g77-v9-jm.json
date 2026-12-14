@@ -8,5 +8,5 @@
   "frontend": "JM",
   "kernelInterface": "mali_kbase",
   "kbaseUapi": "11.31",
-  "status": "Profile added for source bring-up. This source branch has not yet been built or installed on the device."
+  "status": "rutabaga b4 Android arm64 build and static/device offscreen validation passed. GameHub Vulkan loading and 1280x720 RGBA buffer import confirmed. Wine exits before game menu on Dave and Silksong; Neon Abyss 2 and remaining visible games are pending gameplay validation."
 }

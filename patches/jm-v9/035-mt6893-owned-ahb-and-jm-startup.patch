@@ -1,0 +1,146 @@
+Subject: panvk: verify MT6893 exported RGBA buffers and avoid redundant JM warmup
+
+Use the existing owned-buffer layout check for newly allocated, single-layer
+color buffers on MT6893. Never mark application imports as driver-owned.
+Only skip the JM startup delay after the matched probe atom has finished.
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -35,6 +35,9 @@
+  */
+ 
+ #include <errno.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include <fcntl.h>
+ #include <linux/dma-buf.h>
+ #include <linux/dma-heap.h>
+@@ -1376,7 +1379,7 @@
+  * Submitting one dependency-only atom at stride 72 tells them apart.
+  * Probe from bmdhacks/malisx2 (MIT, src/kbase/jm.c). */
+ static unsigned
+-kbase_probe_atom_stride(int fd)
++kbase_probe_atom_stride(int fd, bool *completed)
+ {
+    STATIC_ASSERT(sizeof(struct base_jd_atom) == 64);
+    STATIC_ASSERT(sizeof(struct base_jd_event_v2) == 24);
+@@ -1423,10 +1426,11 @@
+ 
+    if (n == (ssize_t)sizeof(ev) && ev.atom_number == 255 &&
+        ev.udata.blob[0] == probe.atom.udata.blob[0] &&
+-       ev.udata.blob[1] == probe.atom.udata.blob[1])
++       ev.udata.blob[1] == probe.atom.udata.blob[1]) {
++      *completed = ev.event_code == BASE_JD_EVENT_DONE;
+       mesa_logi("kbase: MediaTek JM atom layout (frame_nr), stride 64, "
+                 "probe event 0x%x", ev.event_code);
+-   else
++   } else
+       mesa_logw("kbase: stride 72 accepted but the probe atom came back "
+                 "as %u (n=%zd); unknown atom layout, stride 64",
+                 ev.atom_number, n);
+@@ -1480,10 +1484,20 @@
+ 
+    unsigned atom_stride = 0;
+    if (!is_csf) {
+-      atom_stride = kbase_probe_atom_stride(fd);
+-      struct timespec warmup_ts = { .tv_sec = 2 };
+-      while (nanosleep(&warmup_ts, &warmup_ts) && errno == EINTR)
+-         ;
++      bool completed = false;
++      atom_stride = kbase_probe_atom_stride(fd, &completed);
++      bool ready = false;
++#ifdef __ANDROID__
++      char platform[PROP_VALUE_MAX];
++      ready = completed && ver.major == 11 && ver.minor == 31 &&
++              __system_property_get("ro.board.platform", platform) > 0 &&
++              !strcmp(platform, "mt6893");
++#endif
++      if (!ready) {
++         struct timespec warmup_ts = { .tv_sec = 2 };
++         while (nanosleep(&warmup_ts, &warmup_ts) && errno == EINTR)
++            ;
++      }
+    }
+ 
+    /* Map the tracking page.  The kernel requires this before any memory
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -52,6 +52,9 @@
+ #endif
+ 
+ #include <unistd.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+@@ -320,8 +323,13 @@
+       .pixel_stride = native_buffer->stride,
+    };
+ 
+-   return vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
+-                                            out_layouts, max_planes);
++   VkResult result = vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
++                                                       out_layouts, max_planes);
++   if (result != VK_SUCCESS)
++      mesa_logw("ANB layout unavailable %ux%u fmt=%d stride=%d usage=%#x",
++                pCreateInfo->extent.width, pCreateInfo->extent.height,
++                native_buffer->format, native_buffer->stride, native_buffer->usage);
++   return result;
+ }
+ 
+ VkResult
+@@ -695,8 +703,11 @@
+                             VkImageDrmFormatModifierExplicitCreateInfoEXT *out,
+                             VkSubresourceLayout *out_layouts, int max_planes)
+ {
+-   if (!ahb || ahb != vk_android_owned_ahb)
++   if (!ahb || ahb != vk_android_owned_ahb) {
++      mesa_logw("External AHB layout unavailable %ux%u fmt=%u stride=%u usage=%#" PRIx64,
++                d->width, d->height, d->format, d->stride, d->usage);
+       return VK_ERROR_INVALID_EXTERNAL_HANDLE;
++   }
+ 
+    const char *why = NULL;
+    const uint64_t pitch = (uint64_t)d->stride * 4;
+@@ -1088,6 +1099,18 @@
+               AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN;
+    }
+ 
++#ifdef __ANDROID__
++   char platform[PROP_VALUE_MAX];
++   if (layers == 1 && w >= 3 && h >= 3 &&
++       (format == AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM ||
++        format == AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM) &&
++       (usage & AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT) &&
++       !(usage & AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT) &&
++       __system_property_get("ro.board.platform", platform) > 0 &&
++       !strcmp(platform, "mt6893"))
++      usage |= AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
++#endif
++
+    struct AHardwareBuffer_Desc desc = {
+       .width = w,
+       .height = h,
+diff --git a/src/panfrost/vulkan/panvk_android.c b/src/panfrost/vulkan/panvk_android.c
+--- a/src/panfrost/vulkan/panvk_android.c
++++ b/src/panfrost/vulkan/panvk_android.c
+@@ -422,8 +422,14 @@
+          return panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+    }
+ 
++   /* The cookie probe may only touch our own fresh allocation. WSI
++    * separately marks the buffers it allocated before calling us. */
++   if (!ahb_info)
++      vk_android_set_owned_ahb(ahb);
+    result = panvk_android_import_ahb_memory(device, pAllocateInfo, ahb,
+                                             pAllocator, pMemory);
++   if (!ahb_info)
++      vk_android_set_owned_ahb(NULL);
+    if (result != VK_SUCCESS) {
+       AHardwareBuffer_release(ahb);
+       return panvk_error(device, result);
