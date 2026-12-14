@@ -8,5 +8,5 @@
   "frontend": "JM",
   "kernelInterface": "mali_kbase",
   "kbaseUapi": "11.31",
-  "status": "rutabaga b4 Android arm64 build and static/device offscreen validation passed. GameHub Vulkan loading and 1280x720 RGBA buffer import confirmed. Wine exits before game menu on Dave and Silksong; Neon Abyss 2 and remaining visible games are pending gameplay validation."
+  "status": "Experimental b5. Android arm64 build, static checks and five 720p offscreen tests passed. Seven GameHub launches tested, six confirmed b5 devices. Neon Abyss bar playable, Neon Abyss 2 title only, three black screens and two early exits. See docs/universal/v9-jm/gamehub-mt6893.md."
 }

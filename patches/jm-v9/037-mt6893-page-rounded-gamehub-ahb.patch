@@ -1,0 +1,21 @@
+Subject: android: accept final-page padding on MT6893 external RGBA buffers
+
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -811,7 +811,14 @@
+    off_t size = -1;
+    for (int i = 0; i < handle->numFds && size <= 0; i++)
+       size = lseek(handle->data[i], 0, SEEK_END);
+-   if (size <= 0 || (uint64_t)size != bytes) {
++   /* GameHub can bootstrap with a 1x1 surface or a window whose
++    * last row ends inside a page (Brotato, 1280x705). The allocator
++    * rounds the DMA-BUF up, without changing the plane row pitch. */
++   const long page = sysconf(_SC_PAGESIZE);
++   if (size <= 0 || (uint64_t)size < bytes ||
++       ((uint64_t)size != bytes &&
++        (page <= 0 || size % page != 0 ||
++         (uint64_t)size - bytes >= (uint64_t)page))) {
+       mesa_logw("MT6893 AHB size mismatch: %lld expected %" PRIu64,
+                 (long long)size, bytes);
+       return false;

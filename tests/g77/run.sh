@@ -21,6 +21,7 @@ device push "$so" "$remote/driver.so"
 device shell "cd $remote && chmod 755 probe && export MESA_SHADER_CACHE_DISABLE=true &&
     timeout 20 ./probe ./driver.so native &&
     timeout 20 ./probe ./driver.so rgba &&
+    timeout 20 ./probe ./driver.so sync-fd &&
     export PANVK_G77_FINITE_HDR=1 &&
     timeout 20 ./probe ./driver.so finite &&
     timeout 20 ./probe ./driver.so rgba"

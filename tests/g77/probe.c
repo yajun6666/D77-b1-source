@@ -30,7 +30,8 @@ static uint32_t memory_type(const VkPhysicalDeviceMemoryProperties *props,
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 3);
-    int rgba = !strcmp(argv[2], "rgba");
+    int sync_fd = !strcmp(argv[2], "sync-fd");
+    int rgba = sync_fd || !strcmp(argv[2], "rgba");
     int finite = !strcmp(argv[2], "finite");
     REQUIRE(rgba || finite || !strcmp(argv[2], "native"));
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
@@ -85,6 +86,12 @@ int main(int argc, char **argv)
         .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority };
     VkDeviceCreateInfo dev_ci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .queueCreateInfoCount = 1, .pQueueCreateInfos = &q_ci };
+    const char *extensions[] = { VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+                                 VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME };
+    if (sync_fd) {
+        dev_ci.enabledExtensionCount = 2;
+        dev_ci.ppEnabledExtensionNames = extensions;
+    }
     VkDevice device;
     CHECK(vkCreateDevice(physical, &dev_ci, NULL, &device));
     DEVICE_PROC(vkGetDeviceQueue);
@@ -233,7 +240,42 @@ int main(int argc, char **argv)
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
     CHECK(vkEndCommandBuffer(cmd));
     VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
-    CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+    if (sync_fd) {
+        DEVICE_PROC(vkCreateSemaphore);
+        DEVICE_PROC(vkCreateFence);
+        DEVICE_PROC(vkGetSemaphoreFdKHR);
+        DEVICE_PROC(vkGetFenceFdKHR);
+        DEVICE_PROC(vkGetFenceStatus);
+        DEVICE_PROC(vkDestroySemaphore);
+        DEVICE_PROC(vkDestroyFence);
+        VkExportSemaphoreCreateInfo sem_export = { .sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+            .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT };
+        VkExportFenceCreateInfo fence_export = { .sType = VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO,
+            .handleTypes = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT };
+        VkSemaphoreCreateInfo sem_info = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &sem_export };
+        VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .pNext = &fence_export };
+        VkSemaphore sem;
+        VkFence fence;
+        CHECK(vkCreateSemaphore(device, &sem_info, NULL, &sem));
+        CHECK(vkCreateFence(device, &fence_info, NULL, &fence));
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &sem;
+        CHECK(vkQueueSubmit(queue, 1, &submit, fence));
+        VkSemaphoreGetFdInfoKHR sem_get = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
+            .semaphore = sem, .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT };
+        VkFenceGetFdInfoKHR fence_get = { .sType = VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR,
+            .fence = fence, .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT };
+        int sem_fd = -2, fence_fd = -2;
+        CHECK(vkGetSemaphoreFdKHR(device, &sem_get, &sem_fd));
+        CHECK(vkGetFenceFdKHR(device, &fence_get, &fence_fd));
+        REQUIRE(sem_fd == -1 && fence_fd == -1);
+        REQUIRE(vkGetFenceStatus(device, fence) == VK_NOT_READY);
+        printf("SYNC_FD completed semaphore=%d fence=%d, fence reset OK\n", sem_fd, fence_fd);
+        vkDestroySemaphore(device, sem, NULL);
+        vkDestroyFence(device, fence, NULL);
+    } else {
+        CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+    }
     CHECK(vkQueueWaitIdle(queue));
     void *mapped;
     CHECK(vkMapMemory(device, buffer_memory, 0, BYTES, 0, &mapped));
@@ -264,5 +306,21 @@ int main(int argc, char **argv)
     DEVICE_PROC(vkFreeMemory);
     DEVICE_PROC(vkDestroyDevice);
     INSTANCE_PROC(vkDestroyInstance);
+    fflush(stdout);
+    vkDestroyCommandPool(device, pool, NULL);
+    vkDestroyPipeline(device, pipeline, NULL);
+    vkDestroyPipelineLayout(device, layout, NULL);
+    vkDestroyShaderModule(device, stages[0].module, NULL);
+    vkDestroyShaderModule(device, stages[1].module, NULL);
+    vkDestroyFramebuffer(device, frame, NULL);
+    vkDestroyRenderPass(device, pass, NULL);
+    vkDestroyImageView(device, view, NULL);
+    vkDestroyImage(device, image, NULL);
+    vkDestroyBuffer(device, buffer, NULL);
+    vkFreeMemory(device, image_memory, NULL);
+    vkFreeMemory(device, buffer_memory, NULL);
+    vkDestroyDevice(device, NULL);
+    vkDestroyInstance(instance, NULL);
+    puts("teardown OK");
     return errors ? 2 : 0;
 }

@@ -1,0 +1,46 @@
+Subject: panvk: export completed G77 JM fences and binary semaphores as SYNC_FD
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -851,6 +851,7 @@
+ 
+          mtx_lock(&ks->mutex);
+          if (result == VK_SUCCESS) {
++            kbase_sync_file_waiter_free(ks);
+             ks->state = KBASE_CPU_SYNC_SIGNALED;
+             ks->pending_data = NULL;
+             ks->pending_wait = NULL;
+@@ -1053,6 +1054,21 @@
+                                 NULL);
+ 
+    return VK_SUCCESS;
++}
++
++/* JM has no CSF KCPU fence queue. Vulkan permits -1 for an already
++ * signaled SYNC_FD. Wait for the actual submission before handing the
++ * payload to the caller, propagating any failed jobs. */
++static VkResult
++g77_export_sync_file(struct vk_device *device, struct vk_sync *sync,
++                     int *sync_file)
++{
++   struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
++   VkResult result =
++      kbase_cpu_sync_wait_one(device, ks, VK_SYNC_WAIT_COMPLETE, UINT64_MAX);
++   if (result == VK_SUCCESS)
++      *sync_file = -1;
++   return result;
+ }
+ 
+ static VkResult
+@@ -1150,7 +1166,9 @@
+    uint32_t sync_type_count = 0;
+ 
+    device->drm_syncobj_type = kbase_cpu_sync_type;
+-   if (pan_arch(device->kmod.dev->props.gpu_id) < 10)
++   if (device->model->gpu_prod_id == PAN_PROD_ID(9, 0, 0))
++      device->drm_syncobj_type.export_sync_file = g77_export_sync_file;
++   else if (pan_arch(device->kmod.dev->props.gpu_id) < 10)
+       device->drm_syncobj_type.export_sync_file = NULL;
+ 
+    /* Binary CPU sync first (fences need a binary type with CPU_RESET),
