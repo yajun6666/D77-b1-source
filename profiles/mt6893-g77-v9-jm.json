@@ -8,5 +8,5 @@
   "frontend": "JM",
   "kernelInterface": "mali_kbase",
   "kbaseUapi": "11.31",
-  "status": "Experimental b5. Android arm64 build, static checks and five 720p offscreen tests passed. Seven GameHub launches tested, six confirmed b5 devices. Neon Abyss bar playable, Neon Abyss 2 title only, three black screens and two early exits. See docs/universal/v9-jm/gamehub-mt6893.md."
+  "status": "Experimental b8. Android arm64 build and six 720p readbacks passed, including Android image release. GameHub confirmed underwater movement in Dave the Diver. Brotato shows the splash screen then exits. Other games use earlier results. See docs/universal/v9-jm/gamehub-mt6893.md."
 }

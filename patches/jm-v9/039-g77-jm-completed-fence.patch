@@ -1,0 +1,88 @@
+Subject: kbase: export a signaled JM sync_file on G77 after GPU completion
+
+diff --git a/include/drm-uapi/mali_kbase_ioctl.h b/include/drm-uapi/mali_kbase_ioctl.h
+--- a/include/drm-uapi/mali_kbase_ioctl.h
++++ b/include/drm-uapi/mali_kbase_ioctl.h
+@@ -26,6 +26,12 @@
+ #include <linux/types.h>
+
+ #define KBASE_IOCTL_TYPE 0x80
++
++struct kbase_ioctl_stream_create {
++   char name[32];
++};
++
++#define KBASE_IOCTL_STREAM_CREATE _IOW(KBASE_IOCTL_TYPE, 24, struct kbase_ioctl_stream_create)
+
+ /* -----------------------------------------------------------------------
+  * Version handshake — must be the first ioctl on a fresh /dev/mali* fd.
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -53,6 +53,7 @@
+                          int64_t timeout_ns);
+ void kbase_kmod_atom_release(struct pan_kmod_dev *dev, uint64_t atom_num);
+ void kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev);
++int kbase_kmod_jm_completed_fence(struct pan_kmod_dev *dev);
+ struct pan_kmod_bo *kbase_kmod_bo_import_host(struct pan_kmod_dev *dev,
+                                             void *host_ptr, uint64_t size);
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -2858,6 +2858,32 @@
+    return atom.atom_number;
+ }
+
++/* BASE_JD_REQ_SOFT_JOB | 2 is the JM soft fence trigger. The kernel
++ * copies the fence descriptor back during submission. No GPU work is
++ * referenced here: the caller has already waited for that work. */
++int
++kbase_kmod_jm_completed_fence(struct pan_kmod_dev *dev)
++{
++   struct kbase_ioctl_stream_create stream = { .name = "panvk-jm" };
++   int stream_fd = ioctl(dev->fd, KBASE_IOCTL_STREAM_CREATE, &stream);
++   if (stream_fd < 0)
++      return -1;
++
++   struct base_fence fence = {
++      .basep = { .fd = -1, .stream_fd = stream_fd },
++   };
++   const uint32_t trigger = (1u << 9) | 2u;
++   uint64_t atom = kbase_kmod_job_submit(dev, (uintptr_t)&fence, trigger,
++                                         NULL, 0, NULL, 0);
++   close(stream_fd);
++   if (!atom || !kbase_kmod_wait_atom(dev, atom, -1)) {
++      if (fence.basep.fd >= 0)
++         close(fence.basep.fd);
++      return -1;
++   }
++   return fence.basep.fd;
++}
++
+ uint64_t
+ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+                           uint32_t core_req, struct pan_kmod_bo **bos,
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -1066,9 +1066,16 @@
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    VkResult result =
+       kbase_cpu_sync_wait_one(device, ks, VK_SYNC_WAIT_COMPLETE, UINT64_MAX);
+-   if (result == VK_SUCCESS)
+-      *sync_file = -1;
+-   return result;
++   if (result != VK_SUCCESS)
++      return result;
++
++   /* Some Android consumers require a pollable sync_file even for a
++    * completed payload. Keep Vulkan's -1 fallback on older kernels. */
++   *sync_file = kbase_kmod_jm_completed_fence(to_panvk_device(device)->kmod.dev);
++   static unsigned exports;
++   if (__atomic_fetch_add(&exports, 1, __ATOMIC_RELAXED) < 3)
++      mesa_logi("G77WSI completed fence fd=%d", *sync_file);
++   return VK_SUCCESS;
+ }
+
+ static VkResult

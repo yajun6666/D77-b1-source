@@ -4,6 +4,11 @@ set -eu
 here=$(dirname "$0")
 serial=${1:?usage: run.sh device-serial path-to-arm64-so}
 so=${2:?provide the arm64 driver library}
+case "${3:-release}" in
+    release) extra='timeout 20 ./probe ./driver.so release' ;;
+    legacy) extra=true ;;
+    *) echo 'expected release or legacy' >&2; exit 2 ;;
+esac
 adb_cmd=${ADB:-adb}
 device() { "$adb_cmd" -s "$serial" "$@"; }
 test "$(device shell getprop ro.product.model | tr -d '\r')" = V2282A
@@ -22,6 +27,7 @@ device shell "cd $remote && chmod 755 probe && export MESA_SHADER_CACHE_DISABLE=
     timeout 20 ./probe ./driver.so native &&
     timeout 20 ./probe ./driver.so rgba &&
     timeout 20 ./probe ./driver.so sync-fd &&
+    $extra &&
     export PANVK_G77_FINITE_HDR=1 &&
     timeout 20 ./probe ./driver.so finite &&
     timeout 20 ./probe ./driver.so rgba"

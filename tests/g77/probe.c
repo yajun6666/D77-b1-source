@@ -1,9 +1,17 @@
 #include <dlfcn.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <poll.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include <linux/sync_file.h>
 #include <stdlib.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
+/* Android loader/ICD interface, absent from public NDK headers. */
+typedef VkResult (VKAPI_PTR *PFN_vkQueueSignalReleaseImageANDROID)(
+    VkQueue, uint32_t, const VkSemaphore *, VkImage, int *);
+
 static const uint32_t vert_spv[] =
 #include "vert.inc"
 ;
@@ -30,7 +38,8 @@ static uint32_t memory_type(const VkPhysicalDeviceMemoryProperties *props,
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 3);
-    int sync_fd = !strcmp(argv[2], "sync-fd");
+    int release = !strcmp(argv[2], "release");
+    int sync_fd = release || !strcmp(argv[2], "sync-fd");
     int rgba = sync_fd || !strcmp(argv[2], "rgba");
     int finite = !strcmp(argv[2], "finite");
     REQUIRE(rgba || finite || !strcmp(argv[2], "native"));
@@ -87,9 +96,10 @@ int main(int argc, char **argv)
     VkDeviceCreateInfo dev_ci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .queueCreateInfoCount = 1, .pQueueCreateInfos = &q_ci };
     const char *extensions[] = { VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
-                                 VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME };
+                                 VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME,
+                                 "VK_ANDROID_native_buffer" };
     if (sync_fd) {
-        dev_ci.enabledExtensionCount = 2;
+        dev_ci.enabledExtensionCount = release ? 3 : 2;
         dev_ci.ppEnabledExtensionNames = extensions;
     }
     VkDevice device;
@@ -266,9 +276,27 @@ int main(int argc, char **argv)
         VkFenceGetFdInfoKHR fence_get = { .sType = VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR,
             .fence = fence, .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT };
         int sem_fd = -2, fence_fd = -2;
-        CHECK(vkGetSemaphoreFdKHR(device, &sem_get, &sem_fd));
+        if (release) {
+            /* Exercise the ICD release semaphore path without a window. */
+            DEVICE_PROC(vkQueueSignalReleaseImageANDROID);
+            CHECK(vkQueueSignalReleaseImageANDROID(queue, 1, &sem, image, &sem_fd));
+        } else {
+            CHECK(vkGetSemaphoreFdKHR(device, &sem_get, &sem_fd));
+        }
         CHECK(vkGetFenceFdKHR(device, &fence_get, &fence_fd));
-        REQUIRE(sem_fd == -1 && fence_fd == -1);
+        int fds[] = {sem_fd, fence_fd};
+        for (unsigned i = 0; i < 2; i++) {
+            if (strstr(driver.driverInfo, "mt6893-g77-b5 ")) {
+                REQUIRE(fds[i] == -1);
+                continue;
+            }
+            REQUIRE(fds[i] >= 0);
+            struct pollfd pfd = { .fd = fds[i], .events = POLLIN };
+            REQUIRE(poll(&pfd, 1, 1000) == 1 && pfd.revents == POLLIN);
+            struct sync_file_info file = {0};
+            REQUIRE(ioctl(fds[i], SYNC_IOC_FILE_INFO, &file) == 0 && file.status == 1);
+            REQUIRE(close(fds[i]) == 0);
+        }
         REQUIRE(vkGetFenceStatus(device, fence) == VK_NOT_READY);
         printf("SYNC_FD completed semaphore=%d fence=%d, fence reset OK\n", sem_fd, fence_fd);
         vkDestroySemaphore(device, sem, NULL);

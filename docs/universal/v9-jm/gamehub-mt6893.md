@@ -1,5 +1,38 @@
 # 天玑 8050 开源 Vulkan 驱动实机登记
 
+## 2026-12-15 · b8 实机回归
+
+vivo V2282A，MT6893，Mali-G77 MC9，Android 15，kbase JM 11.31。b8 已导入 GameHub。实机确认两款创建 b8 设备，其中《潜水员戴夫》进入水下教学并响应摇杆，《土豆兄弟》显示启动画面后退出。其余游戏按最后一次实测版本登记。GameHub 在 b8 启动时显示 Proton 11.0-arm64x-7-12.15 组件更新，应用环境也有变化。
+
+| 游戏 | 最后实测结果 | 复测范围与本地证据 |
+|---|---|---|
+| 潜水员戴夫 | **b8 可操作**。PID 31156，1280×720，Android direct。序幕、水面、船只、海底、角色和中文均可见。摇杆移动后深度从 8.5 米变为 7.1 米，两张图分别为 17、15 FPS。 | b6 窗口化和单线程参数仍为 0 FPS，Unity 另报域名解析失败。已清空参数，保留 b8。仅测水下教学，未测长时运行。见 `dave-b8-main.jpg`、`dave-b8-tutorial.jpg`、`dave-b8-move.jpg`、`dave-b8-brief.log`。 |
+| 土豆兄弟 | **b8 仍退出**。PID 32517，默认 Zink GLES3，显示 Blobfish / Godot，记录到首次 fence 导出。进程 RSS 一度 7301580 KiB，Wine 退出 `0x1`，未确认 OOM。 | b6 强制 GLES2 全屏未解决，已清空参数。恢复系统驱动后 Zink 选择 GLES2，显示启动画面。ADB 中断，未确认对照最终结果。见 `bro-b8-menu.jpg`、`bro-b8-brief.log`、`bro-system-late.jpg`。 |
+| 空洞骑士：丝之歌 | b5 调整帧延迟、缓冲区、垂直同步和 DXVK 版本无效，b6 PID 6164 黑屏，取消限帧也无效。系统驱动 PID 11374 显示语言选择和标题。 | 已复原 DXVK 1.10.3-async、限帧和系统驱动，移除临时配置。待测 b8。见 `silk-b6-later.jpg`、`silk-system-title.jpg`。 |
+| 咩咩启示录 | b6 PID 24497 窗口化后仍黑屏，960×540 交换链反复重建。Unity 报 SkeletonAnimationLODGlobalManager.Update 空引用，因果未明。 | 已清空参数并恢复系统驱动。待测 b8。见 `cult-b6-late2.jpg`、`cult-b6-brief.log`、`cult-unity.txt`。 |
+| 绝对魔权 | b6 的 FEX 游戏预设与兼容预设均退出 `0x4b1b53b5`，与 b4、b5、系统驱动一致。未见 Vulkan 设备创建。 | 已恢复游戏预设和系统驱动。需定位 Wine 启动阶段。见 `absolum-b6-brief.log`、`absolum-b6-compat-brief.log`。 |
+| 霓虹深渊 | b5 酒吧已实测可操作。 | b8 未回归，帧率数据见下方 b5 记录。 |
+| 霓虹深渊 2 | b5 可显示标题和条款。 | 未代为接受条款，实景未验证。 |
+
+### Android 图像释放修复
+
+- 039 在 G77 JM 等待 GPU 工作完成后，用内核 stream 和 soft fence trigger 导出已完成的同步文件。内核不支持时保留 Vulkan 已完成值 -1。此路径有 CPU 等待和额外提交开销。b6 的直接信号量、栅栏导出通过，游戏仍黑屏。
+- b7 诊断包记录到《潜水员戴夫》提交绘制成功后，`vk_drm_syncobj.c:430` 多次返回 `VK_ERROR_UNKNOWN`。kbase 采用 CPU 同步对象，原设备初始化却安装了只适用于 DRM syncobj 的复制回调，导致 Android 释放图像在导出前失败。见 `dist/fix/dave-debug.log`。b7 只用于诊断。
+- 040 仅在 DRM 设备初始化时设置该回调。kbase 使用 Mesa 原有 QueueSubmit2 路径等待信号量，再导出同步文件。未跳过同步。b8 从 Mesa `5a07217f034b3e50d8c7c7794f97a2df1742613b` 重放 233 个补丁，未带入 b7 追踪代码。静态校验、ZIP 解压和包内 SO 比对通过，手机 ZIP 哈希一致。
+- 新增独立 release 用例。b6 同一调用返回 -13，b8 成功。六项 720p 读回各 921600 像素零错误，均完成销毁。检查两个同步文件可轮询、内核报告完成和栅栏重置。此用例覆盖 ICD 信号量释放路径，完整窗口呈现由 GameHub 实机验证。老版本五项测试用 `legacy`。日志在 `dist/b6/release-negative.log`、`dist/b8/offscreen.log`，本轮游戏证据在 `dist/fix/`。
+
+```sh
+ANDROID_NDK_ROOT=/root/android-ndk-r26d ADB=adb.exe tests/g77/run.sh "$SERIAL" dist/b8/libvulkan_panfrost.so
+(cd dist/b8 && sha256sum -c SHA256SUMS.txt)
+```
+
+| 本地制品 | SHA-256 |
+|---|---|
+| `dist/b8/rutabaga-G77-b8.zip` | `dac5c1f490ab3df247b01358c8f0150b3691e803f5f293112b7de50f97f7624e` |
+| `dist/b8/libvulkan_panfrost.so` | `85261da8b9b216b2c6e00a15685f35309449cb3f8bf8dd1f8a73ec148cf2d596` |
+
+## b5 历史记录
+
 2026-12-14 · vivo V2282A · MT6893 · Mali-G77 MC9 · Android 15 · kbase JM 11.31
 
 GameHub 本机可见的 7 款游戏均有本地 EXE，均已选择 b5 试启动，6 款日志确认创建了 b5 Vulkan 设备。1 款进入可操作场景，1 款到标题页，3 款持续黑屏，2 款异常退出。未逐一核实发行平台。所有结果仅适用于本机与本次配置。
@@ -38,7 +71,7 @@ GameHub 本机可见的 7 款游戏均有本地 EXE，均已选择 b5 试启动�
 在 WSL 仓库根目录复测，需明确指定目标设备序列号。
 
 ```sh
-ANDROID_NDK_ROOT=/root/android-ndk-r26d ADB=adb.exe tests/g77/run.sh "$SERIAL" dist/b5/libvulkan_panfrost.so
+ANDROID_NDK_ROOT=/root/android-ndk-r26d ADB=adb.exe tests/g77/run.sh "$SERIAL" dist/b5/libvulkan_panfrost.so legacy
 (cd dist/b5 && sha256sum -c SHA256SUMS.txt)
 ```
 
