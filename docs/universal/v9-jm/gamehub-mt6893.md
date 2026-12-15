@@ -1,18 +1,46 @@
 # 天玑 8050 开源 Vulkan 驱动实机登记
 
-## 2026-12-15 · b8 实机回归
+## 2026-12-15 · b8 和 b10 实机回归
 
-vivo V2282A，MT6893，Mali-G77 MC9，Android 15，kbase JM 11.31。b8 已导入 GameHub。实机确认两款创建 b8 设备，其中《潜水员戴夫》进入水下教学并响应摇杆，《土豆兄弟》显示启动画面后退出。其余游戏按最后一次实测版本登记。GameHub 在 b8 启动时显示 Proton 11.0-arm64x-7-12.15 组件更新，应用环境也有变化。
+vivo V2282A，MT6893，Mali-G77 MC9，Android 15，kbase JM 11.31。GameHub 本机 7 款均已显示可交互的游戏场景。《土豆兄弟》保留 b10 和默认启动参数，另 6 款保留 b8。GameHub 及 Proton 11.0-arm64x-7-12.15 组件在测试期间更新过。帧率均为面板离散读数，只覆盖表中场景，未做长时稳定性测试。截图和过滤日志在本地 `dist/fix/`。
 
 | 游戏 | 最后实测结果 | 复测范围与本地证据 |
 |---|---|---|
 | 潜水员戴夫 | **b8 可操作**。PID 31156，1280×720，Android direct。序幕、水面、船只、海底、角色和中文均可见。摇杆移动后深度从 8.5 米变为 7.1 米，两张图分别为 17、15 FPS。 | b6 窗口化和单线程参数仍为 0 FPS，Unity 另报域名解析失败。已清空参数，保留 b8。仅测水下教学，未测长时运行。见 `dave-b8-main.jpg`、`dave-b8-tutorial.jpg`、`dave-b8-move.jpg`、`dave-b8-brief.log`。 |
-| 土豆兄弟 | **b8 仍退出**。PID 32517，默认 Zink GLES3，显示 Blobfish / Godot，记录到首次 fence 导出。进程 RSS 一度 7301580 KiB，Wine 退出 `0x1`，未确认 OOM。 | b6 强制 GLES2 全屏未解决，已清空参数。恢复系统驱动后 Zink 选择 GLES2，显示启动画面。ADB 中断，未确认对照最终结果。见 `bro-b8-menu.jpg`、`bro-b8-brief.log`、`bro-system-late.jpg`。 |
-| 空洞骑士：丝之歌 | b5 调整帧延迟、缓冲区、垂直同步和 DXVK 版本无效，b6 PID 6164 黑屏，取消限帧也无效。系统驱动 PID 11374 显示语言选择和标题。 | 已复原 DXVK 1.10.3-async、限帧和系统驱动，移除临时配置。待测 b8。见 `silk-b6-later.jpg`、`silk-system-title.jpg`。 |
-| 咩咩启示录 | b6 PID 24497 窗口化后仍黑屏，960×540 交换链反复重建。Unity 报 SkeletonAnimationLODGlobalManager.Update 空引用，因果未明。 | 已清空参数并恢复系统驱动。待测 b8。见 `cult-b6-late2.jpg`、`cult-b6-brief.log`、`cult-unity.txt`。 |
-| 绝对魔权 | b6 的 FEX 游戏预设与兼容预设均退出 `0x4b1b53b5`，与 b4、b5、系统驱动一致。未见 Vulkan 设备创建。 | 已恢复游戏预设和系统驱动。需定位 Wine 启动阶段。见 `absolum-b6-brief.log`、`absolum-b6-compat-brief.log`。 |
-| 霓虹深渊 | b5 酒吧已实测可操作。 | b8 未回归，帧率数据见下方 b5 记录。 |
-| 霓虹深渊 2 | b5 可显示标题和条款。 | 未代为接受条款，实景未验证。 |
+| 土豆兄弟 | **b10 进入对局**。清空参数后 PID 32306，默认 Zink GLES3。按手机日志时间，加载约 12 分钟。第一波 33 FPS、第二波 39 FPS，中文商店与升级页可见。 | 默认配置复测期间手机端有其他输入，停止注入按键后观察到对局推进，未独立验证摇杆位移。见 `bro-b10-default-load.log`、`bro-b10-default-title.jpg`、`bro-b10-default-observe4.jpg`、`bro-b10-default-observe5.jpg`、`bro-b10-default-observe7.jpg`、`bro-b10-default-observe8.jpg`。 |
+| 空洞骑士：丝之歌 | **b8 可操作**。PID 10309。中文标题用键盘 Z 确认，片头黑屏时按 Z 跳过。洞窟中按住 A 绑丝回血、向左移动和镜头滚动有效，24–28 FPS。 | 片头仍有 GStreamer `gst_caps_is_fixed` 断言，因果未确认。见 `silk-b8-land.jpg`、`silk-b8-bind.jpg`、`silk-b8-walk.jpg`、`silk-b8-video.log`、`silk-b8-brief.log`。 |
+| 咩咩启示录 | **b8 可操作**。PID 11853。960×540，进入开场后角色能移动，13–19 FPS。 | 启动较慢，有 GStreamer 断言，菜单曾先蓝后红，色彩准确性未确认。见 `cult-b8-world.jpg`、`cult-b8-walk.jpg`、`cult-b8-path.jpg`、`cult-b8-brief.log`。 |
+| 绝对魔权 | **b8 配合 G77Console 可操作**。PID 13734、17353。两次启动成功。第二次选择加兰德拉，营地对话、移动与镜头滚动有效，8–9 FPS，明显卡顿。 | 直接运行仍在创建设备前退出。第一次测试遇到 GameHub 更新中断。见 `absolum-b8-brief.log`、`absolum-update.txt`、`absolum-retest-talk.jpg`、`absolum-retest-walk.jpg`、`absolum-retest-forward.jpg`、`absolum-retest-brief.log`。 |
+| 霓虹深渊 | **b8 可操作**。PID 22036。酒吧往返移动时镜头和交互提示变化，抽样 37、36、56 FPS。 | 保留原游戏设置，未重测 b5 的 720p 配置。见 `neon-b8-bar.jpg`、`neon-b8-move.jpg`、`neon-b8-back.jpg`、`neon-b8-brief.log`。 |
+| 霓虹深渊 2 | **b8 可操作**。PID 22404。普通难度，序章起身、移动、坐下对话，转入教学后通过房间并用 LT 跳跃。教学落地、移动、下一房间和跳跃分别为 48、49、43、39 FPS。 | 见 `neon2-b8-land.jpg`、`neon2-b8-door.jpg`、`neon2-b8-room.jpg`、`neon2-b8-lt.jpg`、`neon2-b8-brief.log`。 |
+
+### 绝对魔权的启动设置
+
+直接启动 `Absolum.exe` 在系统驱动、b4、b5、b6 和 b8 上均出现 `0x4b1b53b5`。参考 [Wine 兼容性报告](https://github.com/Broyojo/hadron/issues/184)，用独立程序调用 `CreateProcessW` 并传入 `CREATE_NEW_CONSOLE`，等待子进程并传回退出码。启动程序只运行同目录的原版文件，不传递额外启动参数。
+
+在仓库根目录用 MinGW-w64 构建。把生成文件放在手机 `Download/Absolum/Absolum/x64.steam/`，GameHub 该游戏启动文件选 `G77Console.exe`。恢复时选回 `Absolum.exe`。已实测文件 `dist/b8/G77Console.exe` 与手机 SHA-256 一致，为 `df5288d9f0e9af21afeee47a1ce161c3f17e7701d776971799b915ff4a97c191`。重新链接的 PE 时间戳可能不同。
+
+```sh
+x86_64-w64-mingw32-gcc -Wall -Wextra -Werror -O2 -municode -mwindows -s -o G77Console.exe scripts/gamehub/G77Console.c
+```
+
+### 土豆兄弟的内存修复
+
+- b8 默认 GLES3 两次显示启动画面后以 `0x1` 退出。系统驱动 GLES2 观察近 9 分钟仍在启动画面，手动退出。这个对照没有确认死锁。见 `bro-b8-repeat-brief.log`、`bro-system-reconnected.jpg`、`bro-system-reconnected.log`。
+- b8 加 `-v --video-driver GLES2` 后仍在载入资源时退出。Android 记录 GameHub 主进程 PID 10378 因 LOW_MEMORY 被回收。此结论仅适用于该次运行。b9 诊断版记录到单次申请 1885184 KiB，Vulkan 设备堆增长至约 5 GiB，驱动私有分配的主要计数基本不变。见 `bro-v-lowmem.log`、`bro-v-load.log`、`bro-b9-mem.log`。b9 仅用于诊断。
+- Mesa Zink 的 `zink_resource.c` 会给普通单采样纹理设置 MSRTSS 标志。PanVK 的 `panvk_image.c` 会把各个支持的采样数对应的附加图像计入内存需求。补丁 041 在 kbase、架构 9、GPU ID `0x90800011` 上同时关闭 `VK_EXT_multisampled_render_to_single_sampled` 及其功能位。需要该扩展的应用应保留 b8，普通 MSAA 能力仍在。
+- 两次采用相同的 GLES2 详细日志参数。载入腕龙资源附近，Android 的 GL mtrack 分别为 3272328 和 318472 KiB。采样有秒级偏差，不能当作峰值。见 `bro-v-mem2.txt`、`bro-b10-mem3.txt`、`bro-b10-load.log`。b10 PID 25758 在启动画面停留约 8 分钟后进菜单，首次对局截图 41 FPS，能进入失败结算。见 `bro-b10-menu2.jpg`、`bro-b10-live2.jpg`、`bro-b10-afterwave.jpg`。
+- 独立重放 234 个补丁后比对 Panfrost 源码一致。Android 静态验证与六项 720p 读回均通过，单次 921600 像素零错误。扩展及功能位在 b8 为 1、b10 为 0，颜色采样掩码同为 `0xd`。见 `dist/b8/msrtss-negative.log`、`dist/b10/patches.log`、`dist/b10/static.txt`、`dist/b10/offscreen.log`。包内 SO 及手机 ZIP 已比对。
+
+```sh
+ANDROID_NDK_ROOT=/root/android-ndk-r26d ADB=adb.exe tests/g77/run.sh "$SERIAL" dist/b10/libvulkan_panfrost.so msrtss-off
+(cd dist/b10 && sha256sum -c SHA256SUMS.txt)
+```
+
+| 本地制品 | SHA-256 |
+|---|---|
+| `dist/b10/rutabaga-G77-b10.zip` | `72ac8a1b3ca21523c345ca951f896b74b137d698335b337ccbea5a8ee3539854` |
+| `dist/b10/libvulkan_panfrost.so` | `8e5eb8c5de15246304e075fde8511effb22ab904a4f9f34a40bfdbd8c2970bc9` |
 
 ### Android 图像释放修复
 

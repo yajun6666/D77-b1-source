@@ -8,5 +8,5 @@
   "frontend": "JM",
   "kernelInterface": "mali_kbase",
   "kbaseUapi": "11.31",
-  "status": "Experimental b8. Android arm64 build and six 720p readbacks passed, including Android image release. GameHub confirmed underwater movement in Dave the Diver. Brotato shows the splash screen then exits. Other games use earlier results. See docs/universal/v9-jm/gamehub-mt6893.md."
+  "status": "Experimental b10. Six 720p readbacks passed. MSRTSS disabled on G77 kbase (0x90800011). Brotato reached gameplay on b10 with default GLES3 and forced GLES2. Six other GameHub titles reached gameplay on b8, including Absolum via G77Console. Silksong intro video and low frame rates remain issues. See docs/universal/v9-jm/gamehub-mt6893.md."
 }

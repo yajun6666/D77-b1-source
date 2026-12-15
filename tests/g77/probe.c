@@ -78,6 +78,35 @@ int main(int argc, char **argv)
     printf("Driver %s %s device 0x%x API %d.%d\n", driver.driverName, driver.driverInfo,props.deviceID,VK_VERSION_MAJOR(props.apiVersion),VK_VERSION_MINOR(props.apiVersion));
     fflush(stdout);
     REQUIRE(props.deviceID == 0x90800011 && !strcmp(driver.driverName, "rutabaga"));
+    if (!strcmp(argv[2], "native")) {
+        INSTANCE_PROC(vkEnumerateDeviceExtensionProperties);
+        INSTANCE_PROC(vkGetPhysicalDeviceFeatures2);
+        uint32_t n = 0;
+        CHECK(vkEnumerateDeviceExtensionProperties(physical, NULL, &n, NULL));
+        VkExtensionProperties *ext = calloc(n, sizeof(*ext));
+        REQUIRE(ext);
+        CHECK(vkEnumerateDeviceExtensionProperties(physical, NULL, &n, ext));
+        int advertised = 0;
+        for (uint32_t i = 0; i < n; ++i)
+            advertised |= !strcmp(ext[i].extensionName,
+                VK_EXT_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_EXTENSION_NAME);
+        free(ext);
+        VkPhysicalDeviceMultisampledRenderToSingleSampledFeaturesEXT ms = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_FEATURES_EXT
+        };
+        VkPhysicalDeviceFeatures2 features = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &ms
+        };
+        vkGetPhysicalDeviceFeatures2(physical, &features);
+        printf("MSRTSS extension=%d feature=%u colorSamples=%#x\n",
+               advertised, ms.multisampledRenderToSingleSampled,
+               props.limits.framebufferColorSampleCounts);
+        REQUIRE(advertised == ms.multisampledRenderToSingleSampled);
+        if (getenv("G77_EXPECT_NO_MSRTSS")) {
+            REQUIRE(!advertised);
+            REQUIRE(props.limits.framebufferColorSampleCounts & VK_SAMPLE_COUNT_4_BIT);
+        }
+    }
     VkFormat format = rgba ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B10G11R11_UFLOAT_PACK32;
     VkFormatProperties format_props;
     vkGetPhysicalDeviceFormatProperties(physical, format, &format_props);

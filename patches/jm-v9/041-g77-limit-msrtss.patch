@@ -1,0 +1,38 @@
+Subject: panvk: avoid eager MSRTSS backing on MT6893 G77 kbase
+
+Keep the extension and feature bit in sync. Preserve regular MSAA.
+
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -38,4 +38,16 @@
+ #define MAX_INLINE_UNIFORM_BLOCK_DESCRIPTORS (32 - RESERVED_UBO_COUNT)
+
++/* Zink sets MSRTSS on ordinary single-sample textures. PanVK reserves
++ * backing for each supported sample count up front. On G77 JM this can
++ * exhaust shared memory while loading a 2D game (Brotato). Keep ordinary
++ * multisampled images available and let Zink resolve explicitly.
++ */
++static bool
++panvk_has_msrtss(const struct panvk_physical_device *device)
++{
++   return !(PAN_ARCH == 9 && device->kbase_node_path[0] &&
++            device->kmod.dev->props.gpu_id == 0x90800011);
++}
++
+ void
+ panvk_per_arch(get_physical_device_extensions)(
+@@ -195,5 +207,5 @@
+       .EXT_non_seamless_cube_map = true,
+       .EXT_mutable_descriptor_type = PAN_ARCH >= 9,
+-      .EXT_multisampled_render_to_single_sampled = true,
++      .EXT_multisampled_render_to_single_sampled = panvk_has_msrtss(device),
+       .EXT_multi_draw = PAN_ARCH >= 10,
+       .EXT_physical_device_drm = true,
+@@ -795,5 +807,5 @@
+
+       /* VK_EXT_multisampled_render_to_single_sampled */
+-      .multisampledRenderToSingleSampled = true,
++      .multisampledRenderToSingleSampled = panvk_has_msrtss(device),
+
+ #ifdef PANVK_USE_WSI_PLATFORM
