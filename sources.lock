@@ -4,7 +4,7 @@
   "mesaVersion": "26.3.0-devel",
   "mesaBranch": "main",
   "pinnedOn": "2026-09-18",
-  "patchSeriesId": "sha256:fe70355faeb1cd6363db784e51a0c9e4431641f9fbff51adf1ba6915241ca8bf",
+  "patchSeriesId": "sha256:bef3535d751a6a33e0070c7e3fadcc1c05c564948c75a6b5eb321fea8b7ffb9d",
   "referenceRepos": {
     "g720-csf": {
       "url": "https://github.com/wonderkast02/panvk-g720-kbase-csf",

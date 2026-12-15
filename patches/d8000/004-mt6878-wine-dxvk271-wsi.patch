@@ -1,0 +1,43 @@
+Purpose: Allow MT6878 Wine containers to opt into DXVK 2.7.1 presentation compatibility.
+Source/Reference: https://github.com/yajun6666/D77-b1-source/commit/e3d814bea6e2c965383d6c85a3b8512df64835d5
+Tested GPU: Mali-G615 MC2
+Tested Kbase UAPI: CSF 1.21
+Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Dependencies: d8000 003
+Validation test: GameHub D3D11 title screen with PANVK_MT6878_WINE_WSI=1 and DXVK 2.7.1 async.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -1495,21 +1495,27 @@
+     * stalled on the first frame. Also avoid its swapchain maintenance
+     * fence path, keeping the feature and both extension aliases in sync. */
+    const struct vk_app_info *app = &instance->vk.app_info;
+-   if (app->app_name && !strcmp(app->app_name, "NeonAbyss.exe") &&
++   const bool neon = app->app_name && !strcmp(app->app_name, "NeonAbyss.exe");
++   /* Other GameHub containers can opt into the same Wine workaround
++    * on MT6878. The GPU ID alone also matches other SoCs. */
++   const char *compat = os_get_option("PANVK_MT6878_WINE_WSI");
++   const bool opt_in = compat && !strcmp(compat, "1");
++   if ((neon || opt_in) &&
+        app->engine_name && !strcmp(app->engine_name, "DXVK") &&
+        app->engine_version == VK_MAKE_API_VERSION(0, 2, 7, 1)) {
+       const uint64_t id = device->kmod.dev->props.gpu_id;
+       char board[PROP_VALUE_MAX];
+       if (__system_property_get("ro.board.platform", board) > 0 &&
+           ((id == 0xb8a31030 && !strcmp(board, "mt6878")) ||
+-           (id == 0x90800011 && !strcmp(board, "mt6893")) ||
+-           (id == 0xc8700010 && !strcmp(board, "mt6899")))) {
++           (neon && id == 0x90800011 && !strcmp(board, "mt6893")) ||
++           (neon && id == 0xc8700010 && !strcmp(board, "mt6899")))) {
+          supported_extensions.KHR_present_wait = false;
+          supported_features.presentWait = false;
+          supported_extensions.EXT_swapchain_maintenance1 = false;
+          supported_features.swapchainMaintenance1 = false;
+          supported_extensions.KHR_swapchain_maintenance1 = false;
+-         mesa_logi("panvk: Neon Abyss DXVK 2.7.1 WSI fallback");
++         mesa_logi("panvk: %s DXVK 2.7.1 WSI fallback",
++                   neon ? "Neon Abyss" : "MT6878 Wine");
+       }
+    }
+ #endif

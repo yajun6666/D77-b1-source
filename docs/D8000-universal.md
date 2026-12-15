@@ -1,6 +1,6 @@
 # D8000-b1 universal Android build
 
-Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds three patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
+Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds four patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
 
 ## Build
 
@@ -21,13 +21,21 @@ sh scripts/validate-binary.sh --abi android dist/android-d8000-universal/libvulk
 python3 scripts/compute-patch-series-id.py --profile d8000-universal
 ```
 
-The default lock digest uses the default g615-v11-csf profile. The universal profile digest is `sha256:0c636941f4b96bb5f3071e1daeb6efe32796bf8c966d84bb4517d6a23d83f590`. Both include the same pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b`. The validation build used that commit's archive (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`) with MESA_GIT_SHA1_OVERRIDE set to the pin. All 243 patches applied without offsets or fuzz. The stripped test library SHA-256 was `6d05aa876563df09f32465f1830ff66808db547683389d2c7095ce817e7828a8`.
+The default lock digest uses the default g615-v11-csf profile. The universal profile digest is `sha256:84828822528a9548d7821e89248916bccc6f7cbe84dee2869f9f9818473a9e95`. Both include the same pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b`. The validation build used that commit's archive (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`) with MESA_GIT_SHA1_OVERRIDE set to the pin. All 244 patches applied without offsets or fuzz. The stripped test library SHA-256 was `9a17e999d1dd5fb7d67c2b7cc1611887ecf76753873973ffd02c82cae44d0189`.
 
 ## Device selection
 
 - MT6899 uses the physical seven-core mask for the 112-byte CSF group request and resolves the AHB payload once per property query. This requires the board, GPU ID, variant 4, core mask, CSF firmware and uAPI in the tested configuration. Set PANVK_MT6899_DISABLE=1 to use the previous behavior.
 - MT6878 uses the shared CSF path. Its GPU ID also occurs on MT6897. The two-core configuration does not select an MT6897-specific workaround.
 - MT6893 adds one readback usage to the existing RGBA8 mapper fallback. Platform, size, CPU plane and pitch checks remain required. G77 MSRTSS policy is unchanged.
+
+## Per-game Wine compatibility on MT6878, 2026-12-16
+
+In the affected GameHub container, select dxvk-v2.7.1-1-async and set `PANVK_MT6878_WINE_WSI=1`. Restart the game completely. Remove the setting to restore standard presentation features. Neon Abyss retains its automatic workaround. Avoid setting this globally because it removes presentation features that other applications may use.
+
+Patch 004 requires Android kbase, MT6878, GPU ID 0xb8a31030 and the DXVK 2.7.1 engine. The switch leaves MT6897 and the other boards unchanged. It reuses patch 003 to hide present wait and both swapchain maintenance1 aliases with their feature bits. VKD3D and native Vulkan instances with other engine identities remain unaffected.
+
+On Mali-G615 MC2, Cult of the Lamb, Dave the Diver and Hollow Knight Silksong aborted in Wine vkWaitForPresentKHR before this change. All three reached their title screens or menus with the switch enabled. Hades, Sekiro, Assassin's Creed Rogue, Watch Dogs, Tomb Raider, Octopath Traveler II, Octopath Traveler 0 and Wandering Sword also reached titles or menus. Neon Abyss reached its menu without the switch. Some launches took more than two minutes. Wandering Sword briefly showed incomplete background graphics on first load. The second launch displayed the full scene. These are startup checks only. No gameplay or sustained performance claims are made. Other SoCs were not retested on hardware for patch 004.
 
 ## Neon Abyss on DXVK 2.7.1 async, 2026-12-15
 
