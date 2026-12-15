@@ -1,0 +1,53 @@
+Purpose: Work around Wine present wait and first-frame stalls for Neon Abyss with DXVK 2.7.1.
+Source/Reference: https://github.com/yajun6666/D77-b1-source/commit/6299d0f7e90773155b17721dfc809cf0c1d17293
+Tested GPU: Mali-G615 MC2, Mali-G77 MC9, Mali-G720 MC7
+Tested Kbase UAPI: CSF 1.21, JM 11.31, CSF 1.30
+Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Dependencies: d8000 002
+Validation test: GameHub NeonAbyss.exe, DXVK 2.7.1 async, D3D11 launch and menu.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -19,6 +19,9 @@
+ #include <poll.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include <unistd.h>
+ #include "util/timespec.h"
+ #endif
+@@ -1486,6 +1489,31 @@
+    panvk_arch_dispatch(arch, get_physical_device_features, instance,
+                        device, &supported_features);
+ 
++#ifdef __ANDROID__
++   /* The tested Wine bridge asserts in vkWaitForPresentKHR with Neon
++    * Abyss under DXVK 2.7.1. Hiding present-wait alone leaves DXVK
++    * stalled on the first frame. Also avoid its swapchain maintenance
++    * fence path, keeping the feature and both extension aliases in sync. */
++   const struct vk_app_info *app = &instance->vk.app_info;
++   if (app->app_name && !strcmp(app->app_name, "NeonAbyss.exe") &&
++       app->engine_name && !strcmp(app->engine_name, "DXVK") &&
++       app->engine_version == VK_MAKE_API_VERSION(0, 2, 7, 1)) {
++      const uint64_t id = device->kmod.dev->props.gpu_id;
++      char board[PROP_VALUE_MAX];
++      if (__system_property_get("ro.board.platform", board) > 0 &&
++          ((id == 0xb8a31030 && !strcmp(board, "mt6878")) ||
++           (id == 0x90800011 && !strcmp(board, "mt6893")) ||
++           (id == 0xc8700010 && !strcmp(board, "mt6899")))) {
++         supported_extensions.KHR_present_wait = false;
++         supported_features.presentWait = false;
++         supported_extensions.EXT_swapchain_maintenance1 = false;
++         supported_features.swapchainMaintenance1 = false;
++         supported_extensions.KHR_swapchain_maintenance1 = false;
++         mesa_logi("panvk: Neon Abyss DXVK 2.7.1 WSI fallback");
++      }
++   }
++#endif
++
+    struct vk_physical_device_dispatch_table dispatch_table;
+    vk_physical_device_dispatch_table_from_entrypoints(
+       &dispatch_table, &panvk_physical_device_entrypoints, true);
