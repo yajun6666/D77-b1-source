@@ -1,6 +1,7 @@
 #include <dlfcn.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <time.h>
 #include <poll.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -35,12 +36,21 @@ static uint32_t memory_type(const VkPhysicalDeviceMemoryProperties *props,
     return UINT32_MAX;
 }
 
+static uint64_t time_ns(clockid_t clock)
+{
+    struct timespec t;
+    if (clock_gettime(clock, &t))
+        abort();
+    return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 3);
     int release = !strcmp(argv[2], "release");
     int sync_fd = release || !strcmp(argv[2], "sync-fd");
-    int rgba = sync_fd || !strcmp(argv[2], "rgba");
+    int replay = !strcmp(argv[2], "replay");
+    int rgba = replay || sync_fd || !strcmp(argv[2], "rgba");
     int finite = !strcmp(argv[2], "finite");
     REQUIRE(rgba || finite || !strcmp(argv[2], "native"));
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
@@ -263,23 +273,65 @@ int main(int argc, char **argv)
     VkCommandBuffer cmd;
     CHECK(vkAllocateCommandBuffers(device, &cmds_info, &cmd));
     VkCommandBufferBeginInfo cmd_begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+        .flags = replay ? 0 : VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     CHECK(vkBeginCommandBuffer(cmd, &cmd_begin));
     VkClearValue clear = {0};
     VkRenderPassBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .renderPass = pass, .framebuffer = frame, .renderArea = area, .clearValueCount = 1, .pClearValues = &clear };
-    vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-    vkCmdDraw(cmd, 3, 1, 0, 0);
-    vkCmdEndRenderPass(cmd);
-    VkBufferImageCopy copy = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = {W, H, 1} };
-    vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
+    /* Each pass discards the image. Save its strip before the next
+     * layout transition, assembling one complete image in the buffer. */
+    const int width = replay ? 64 : W;
+    for (int x = 0; x < W; x += width) {
+        if (x)
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 0, NULL);
+        begin.renderArea.offset.x = x;
+        begin.renderArea.extent.width = width;
+        vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        vkCmdEndRenderPass(cmd);
+        VkBufferImageCopy copy = { .bufferOffset = x * sizeof(uint32_t), .bufferRowLength = W,
+            .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .imageOffset = {x, 0, 0}, .imageExtent = {width, H, 1} };
+        vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
+    }
     VkMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
     CHECK(vkEndCommandBuffer(cmd));
     VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
-    if (sync_fd) {
+    if (replay) {
+        enum { WARMUP = 8, GROUPS = 5, ROUNDS = 16 };
+        void *dst;
+        CHECK(vkMapMemory(device, buffer_memory, 0, BYTES, 0, &dst));
+        uint32_t *pixels = dst;
+        uint64_t cpu = 0, wall = 0;
+        for (int r = -WARMUP; r < GROUPS * ROUNDS; r++) {
+            /* Detect missed work even when a previous iteration passed. */
+            for (int x = 0; x < W; x += width)
+                pixels[((r + WARMUP) * 7 % H) * W + x] = 0;
+            uint64_t start = time_ns(CLOCK_MONOTONIC);
+            uint64_t before = time_ns(CLOCK_THREAD_CPUTIME_ID);
+            CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+            uint64_t elapsed = time_ns(CLOCK_THREAD_CPUTIME_ID) - before;
+            CHECK(vkQueueWaitIdle(queue));
+            if (r >= 0) {
+                wall += time_ns(CLOCK_MONOTONIC) - start;
+                cpu += elapsed;
+            }
+            for (int x = 0; x < W; x += width) {
+                int y = (r + WARMUP) * 7 % H;
+                REQUIRE(pixels[y * W + x] == ((y / 16) & 1 ? 0xffffffffu : 0xff4080ffu));
+            }
+            if (r >= 0 && (r + 1) % ROUNDS == 0) {
+                printf("replay passes=%d group=%d rounds=%d submit_cpu_us=%.2f total_us=%.2f\n",
+                       W / width, r / ROUNDS, ROUNDS, cpu / (ROUNDS * 1e3), wall / (ROUNDS * 1e3));
+                cpu = wall = 0;
+            }
+        }
+        vkUnmapMemory(device, buffer_memory);
+    } else if (sync_fd) {
         DEVICE_PROC(vkCreateSemaphore);
         DEVICE_PROC(vkCreateFence);
         DEVICE_PROC(vkGetSemaphoreFdKHR);
