@@ -1,0 +1,272 @@
+Purpose: Use the MT6899 core mask and resolve the AHB payload once on matching firmware.
+Source/Reference: https://github.com/yajun6666/D77-b1-source/commit/0e017211f89793394037a177cf716c6d5fb91050
+Tested GPU: Mali-G720 MC7
+Tested Kbase UAPI: CSF 1.30
+Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Dependencies: csf-v11, jm-v9, jm-v7 005
+Validation test: AHB properties and GPU readback, two-layer rendering and disable switch
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -152,6 +152,7 @@ struct kbase_kmod_dev {
+ 
+    /* True for the CSF flavour of kbase (arch >= 10), false for JM. */
+    bool is_csf;
++   bool mt6899;
+ 
+    /* CSF interface information (CSF only), queried from
+     * KBASE_IOCTL_CS_GET_GLB_IFACE and stored in the panthor uAPI layout
+@@ -542,7 +543,8 @@ kbase_dev_query_props(struct kbase_kmod_dev *kbase_dev,
+ /* Query the CSF global interface and derive the information CSF-generic
+  * code needs, in the panthor uAPI layout.  Returns 0 on success. */
+ static int
+-kbase_query_csif_info(int fd, struct drm_panthor_csif_info *csif)
++kbase_query_csif_info(int fd, struct drm_panthor_csif_info *csif,
++                      uint32_t *glb_version)
+ {
+    /* First call with zero sizes to learn the group/stream counts. */
+    union kbase_ioctl_cs_get_glb_iface req = { 0 };
+@@ -604,6 +606,7 @@ kbase_query_csif_info(int fd, struct drm_panthor_csif_info *csif)
+              total_stream_num, stream_features, groups[0].stream_num,
+              groups[0].suspend_size);
+ 
++   *glb_version = req.out.glb_version;
+    *csif = (struct drm_panthor_csif_info){
+       .csg_slot_count = group_num,
+       .cs_slot_count = groups[0].stream_num,
+@@ -663,10 +666,19 @@ kbase_kmod_get_flush_id(const struct pan_kmod_dev *dev)
+    .cs_min = (cs_count), .priority = 0, .tiler_max = 1, .fragment_max = 64,   \
+    .compute_max = 64
+ 
++bool
++kbase_kmod_is_mt6899(const struct pan_kmod_dev *dev)
++{
++   return dev && dev->ops == &kbase_kmod_ops &&
++          container_of(dev, const struct kbase_kmod_dev, base)->mt6899;
++}
++
+ static int
+-kbase_csf_group_create_ioctl(int fd, unsigned layout, bool fault_report,
++kbase_csf_group_create_ioctl(const struct pan_kmod_dev *dev,
++                             unsigned layout, bool fault_report,
+                              uint32_t cs_queue_count, uint32_t *group_handle)
+ {
++   const int fd = dev->fd;
+    STATIC_ASSERT(sizeof(union kbase_ioctl_cs_queue_group_create_1_6) == 32);
+    STATIC_ASSERT(sizeof(union kbase_ioctl_cs_queue_group_create_1_18) == 40);
+    STATIC_ASSERT(sizeof(union kbase_ioctl_cs_queue_group_create) == 112);
+@@ -677,6 +689,13 @@ kbase_csf_group_create_ioctl(int fd, unsigned layout, bool fault_report,
+          .in = { KBASE_GROUP_CREATE_IN(cs_queue_count),
+                  .cs_fault_report_enable = fault_report },
+       };
++      /* Restrict the MC7 request to the physically present, sparse cores.
++       * All other layouts and SoCs retain the original endpoint defaults. */
++      if (kbase_kmod_is_mt6899(dev)) {
++         req.in.fragment_mask = req.in.compute_mask = dev->props.shader_present;
++         req.in.fragment_max = req.in.compute_max =
++            __builtin_popcountll(dev->props.shader_present);
++      }
+       if (ioctl(fd, KBASE_IOCTL_CS_QUEUE_GROUP_CREATE, &req))
+          return -1;
+       *group_handle = req.out.group_handle;
+@@ -716,7 +735,7 @@ kbase_kmod_csf_group_create(struct pan_kmod_dev *dev, uint32_t cs_queue_count,
+                                                    layouts);
+ 
+    for (unsigned i = 0; i < n; i++) {
+-      if (kbase_csf_group_create_ioctl(dev->fd, layouts[i], fault_report,
++      if (kbase_csf_group_create_ioctl(dev, layouts[i], fault_report,
+                                        cs_queue_count, group_handle) == 0) {
+          if (p_atomic_cmpxchg(&kbase_dev->group_create_layout, 0,
+                               layouts[i]) == 0)
+@@ -1702,7 +1721,8 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
+       simple_mtx_init(&kbase_dev->atoms_read_lock, mtx_plain);
+    }
+ 
+-   if (is_csf && kbase_query_csif_info(fd, &kbase_dev->csif_info)) {
++   uint32_t glb_version = 0;
++   if (is_csf && kbase_query_csif_info(fd, &kbase_dev->csif_info, &glb_version)) {
+       mesa_loge("kbase: failed to query the CSF global interface");
+       free(props_buf);
+       munmap(tracking_page, 4096);
+@@ -1788,6 +1808,21 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
+       return NULL;
+    }
+ 
++   kbase_dev->mt6899 = false;
++#ifdef __ANDROID__
++   const struct pan_kmod_dev_props *gpu = &kbase_dev->base.props;
++   if (is_csf && ver.major == 1 && ver.minor == 30 &&
++       glb_version == 0x03060000 && gpu->gpu_id == 0xc8700010 &&
++       gpu->gpu_variant == 4 && gpu->shader_present == 0x150055) {
++      char board[PROP_VALUE_MAX];
++      kbase_dev->mt6899 =
++         __system_property_get("ro.board.platform", board) > 0 &&
++         !strcmp(board, "mt6899") && !getenv("PANVK_MT6899_DISABLE");
++      if (kbase_dev->mt6899)
++         mesa_logi("kbase: MT6899 G720 MC7, CSF 3.6, uAPI 1.30");
++   }
++#endif
++
+    if (is_csf && kbase_dev->csif_info.cs_reg_count != 96 &&
+        kbase_dev->csif_info.cs_reg_count != 128) {
+       uint32_t cs_reg_count =
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -17,6 +17,8 @@ struct drm_panthor_csif_info;
+ struct pan_kmod_dev;
+ struct pan_kmod_bo;
+ 
++bool kbase_kmod_is_mt6899(const struct pan_kmod_dev *dev);
++
+ struct base_external_resource {
+    uint64_t ext_resource;
+ };
+diff --git a/src/panfrost/vulkan/panvk_android.c b/src/panfrost/vulkan/panvk_android.c
+--- a/src/panfrost/vulkan/panvk_android.c
++++ b/src/panfrost/vulkan/panvk_android.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <fcntl.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+ 
+@@ -251,16 +252,27 @@ panvk_android_ahb_image_init(struct AHardwareBuffer *ahb,
+    return VK_SUCCESS;
+ }
+ 
+-int
+-panvk_android_find_dma_buf_fd(VkDevice device,
+-                              const native_handle_t *handle,
+-                              uint64_t *size_out)
++static bool
++panvk_android_mt6899(VkDevice device)
++{
++#ifdef HAVE_PAN_KMOD_KBASE
++   VK_FROM_HANDLE(panvk_device, dev, device);
++   return kbase_kmod_is_mt6899(dev->kmod.dev);
++#else
++   return false;
++#endif
++}
++
++static int
++panvk_android_resolve_fd(VkDevice device, const native_handle_t *handle,
++                         uint64_t *size_out, uint32_t *bits_out)
+ {
+    if (!handle || handle->numFds <= 0)
+       return -1;
+ 
+    VK_FROM_HANDLE(vk_device, dev, device);
+ 
++   const bool mt6899 = panvk_android_mt6899(device);
+    for (int i = 0; i < handle->numFds; i++) {
+       int fd = handle->data[i];
+       if (fd < 0)
+@@ -274,12 +286,22 @@ panvk_android_find_dma_buf_fd(VkDevice device,
+       if (size <= 0)
+          continue;
+ 
++#ifdef F_GET_SEALS
++      /* A seekable metadata memfd also passes the no-import kbase query.
++       * Skip only positively identified shmem, keeping the DMA-BUF path. */
++      if (mt6899 && handle->numFds > 1 && fcntl(fd, F_GET_SEALS) >= 0)
++         continue;
++#endif
+       VkMemoryFdPropertiesKHR fd_props = {
+          .sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR,
+       };
+       if (dev->dispatch_table.GetMemoryFdPropertiesKHR(
+              device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd,
+              &fd_props) == VK_SUCCESS) {
++         if (mt6899 && !fd_props.memoryTypeBits)
++            continue;
++         if (bits_out)
++            *bits_out = fd_props.memoryTypeBits;
+          if (size_out)
+             *size_out = (uint64_t)size;
+          return fd;
+@@ -289,6 +311,13 @@ panvk_android_find_dma_buf_fd(VkDevice device,
+    return -1;
+ }
+ 
++int
++panvk_android_find_dma_buf_fd(VkDevice device, const native_handle_t *handle,
++                              uint64_t *size_out)
++{
++   return panvk_android_resolve_fd(device, handle, size_out, NULL);
++}
++
+ static VkResult
+ panvk_android_import_ahb_memory(VkDevice device,
+                                 const VkMemoryAllocateInfo *pAllocateInfo,
+@@ -447,6 +476,20 @@ panvk_GetAndroidHardwareBufferPropertiesANDROID(
+    VkDevice device_h, const struct AHardwareBuffer *buffer,
+    VkAndroidHardwareBufferPropertiesANDROID *pProperties)
+ {
++   /* Resolve the same payload as import once. Never cache borrowed FDs
++    * across calls or perform a transient kbase import for a query. */
++   if (panvk_android_mt6899(device_h)) {
++      VkResult result =
++         vk_android_get_ahb_format_properties(device_h, buffer, pProperties);
++      if (result != VK_SUCCESS)
++         return result;
++
++      int fd = panvk_android_resolve_fd(device_h, AHardwareBuffer_getNativeHandle(buffer),
++                                        &pProperties->allocationSize,
++                                        &pProperties->memoryTypeBits);
++      return fd < 0 ? VK_ERROR_INVALID_EXTERNAL_HANDLE : VK_SUCCESS;
++   }
++
+    VkResult result =
+       vk_common_GetAndroidHardwareBufferPropertiesANDROID(device_h, buffer, pProperties);
+    if (result != VK_SUCCESS)
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -1363,7 +1363,7 @@ finish:
+ }
+ 
+ VkResult
+-vk_common_GetAndroidHardwareBufferPropertiesANDROID(
++vk_android_get_ahb_format_properties(
+    VkDevice device_h, const struct AHardwareBuffer *buffer,
+    VkAndroidHardwareBufferPropertiesANDROID *pProperties)
+ {
+@@ -1434,6 +1434,19 @@ vk_common_GetAndroidHardwareBufferPropertiesANDROID(
+       }
+    }
+ 
++   return VK_SUCCESS;
++}
++
++VkResult
++vk_common_GetAndroidHardwareBufferPropertiesANDROID(
++   VkDevice device_h, const struct AHardwareBuffer *buffer,
++   VkAndroidHardwareBufferPropertiesANDROID *pProperties)
++{
++   VK_FROM_HANDLE(vk_device, device, device_h);
++   VkResult result = vk_android_get_ahb_format_properties(device_h, buffer, pProperties);
++   if (result != VK_SUCCESS)
++      return result;
++
+    const native_handle_t *handle = AHardwareBuffer_getNativeHandle(buffer);
+    if (!handle || handle->numFds <= 0)
+       return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+diff --git a/src/vulkan/runtime/vk_android.h b/src/vulkan/runtime/vk_android.h
+--- a/src/vulkan/runtime/vk_android.h
++++ b/src/vulkan/runtime/vk_android.h
+@@ -135,6 +135,10 @@ void vk_android_get_ahb_buffer_properties(
+ bool vk_android_rp_attachment_has_external_format(
+    const VkAttachmentDescription2 *desc);
+ 
++VkResult vk_android_get_ahb_format_properties(
++   VkDevice device_h, const struct AHardwareBuffer *buffer,
++   VkAndroidHardwareBufferPropertiesANDROID *pProperties);
++
+ VkResult vk_common_GetAndroidHardwareBufferPropertiesANDROID(
+    VkDevice device_h, const struct AHardwareBuffer *buffer,
+    VkAndroidHardwareBufferPropertiesANDROID *pProperties);

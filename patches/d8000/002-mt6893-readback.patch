@@ -1,0 +1,24 @@
+Purpose: Accept the read-only RGBA8 readback usage in the MT6893 mapper fallback.
+Source/Reference: https://github.com/yajun6666/D77-b1-source/commit/0e017211f89793394037a177cf716c6d5fb91050
+Tested GPU: Mali-G77 MC9
+Tested Kbase UAPI: JM 11.31
+Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Dependencies: d8000 001
+Validation test: AHB clear and readback at 64x64, 257x129 and 1280x720 plus six G77 modes
+
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -799,7 +799,11 @@ mt6893_cpu_rgba_layout(struct AHardwareBuffer *ahb,
+                           AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+                           AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT |
+                           AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
+-   if (d->usage != usage || d->format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM ||
++   const uint64_t readback = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN |
++                             AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
++                             AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
++   if ((d->usage != usage && d->usage != readback) ||
++       d->format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM ||
+        d->layers != 1 || !d->width || !d->height || d->stride < d->width ||
+        d->stride > UINT32_MAX / 4 || !handle || handle->numFds < 1 ||
+        max_planes < 1 || __system_property_get("ro.board.platform", platform) <= 0 ||

@@ -1,0 +1,44 @@
+{
+  "profile": "d8000-universal",
+  "panArch": [
+    9,
+    11,
+    12
+  ],
+  "frontend": [
+    "JM",
+    "CSF"
+  ],
+  "kernelInterface": "mali_kbase",
+  "status": "Experimental Android arm64. Tested configurations only.",
+  "devices": [
+    {
+      "soc": "MT6893",
+      "chip": "8050",
+      "panArch": 9,
+      "gpuId": "0x90800011",
+      "frontend": "JM",
+      "kbaseUapi": "11.31"
+    },
+    {
+      "soc": "MT6878",
+      "chip": "7400",
+      "panArch": 11,
+      "gpuId": "0xb8a31030",
+      "coreMask": "0x5",
+      "frontend": "CSF",
+      "kbaseUapi": "1.21",
+      "firmware": "0x02050000"
+    },
+    {
+      "soc": "MT6899",
+      "chip": "8400",
+      "panArch": 12,
+      "gpuId": "0xc8700010",
+      "coreMask": "0x150055",
+      "frontend": "CSF",
+      "kbaseUapi": "1.30",
+      "firmware": "0x03060000"
+    }
+  ]
+}

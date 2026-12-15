@@ -13,7 +13,9 @@ esac; done
 ARCH="$(python3 -c "import json;print(json.load(open('$ROOT/profiles/$PROFILE.json'))['panArch'])")"
 FRONTEND="$(python3 -c "import json;print(json.load(open('$ROOT/profiles/$PROFILE.json'))['frontend'])")"
 SERIES="common android kbase-common app-loader wsi"
-if [ "$FRONTEND" = "CSF" ]; then
+if [ "$PROFILE" = "d8000-universal" ]; then
+  SERIES="$SERIES csf csf-v11 jm-v9 jm-v7 d8000"
+elif [ "$FRONTEND" = "CSF" ]; then
   SERIES="$SERIES csf csf-v$ARCH"
 elif [ "$ARCH" = "9" ]; then
   # JM v9 shares the v11 CSF implementation base before adding the JM backend.

@@ -68,7 +68,11 @@ if [ -f "$BDIR/build.ninja" ]; then
 fi
 printf '%s' "$REL_NOW" > "$BDIR/.panvk_release"
 LOG="$BDIR.log"; RECONF=""; [ -f "$BDIR/build.ninja" ] && RECONF="--reconfigure"
-meson setup $RECONF "$BDIR" "$MESA" --cross-file "$BDIR.cross.ini" \
+set --
+if [ "$PROFILE" = "d8000-universal" ]; then
+  set -- -Dtools= -Dexpat=disabled -Dxmlconfig=disabled
+fi
+meson setup "$@" $RECONF "$BDIR" "$MESA" --cross-file "$BDIR.cross.ini" \
   -Dbuildtype=release -Dplatforms=android,x11 -Dandroid-stub=true -Dandroid-strict=false \
   -Dgallium-drivers= -Dvulkan-drivers=panfrost -Dpanfrost-kmds=kbase \
   -Dmesa-clc=system -Dprecomp-compiler=system -Dxlib-lease=disabled \
