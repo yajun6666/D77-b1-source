@@ -1,0 +1,282 @@
+diff --git a/src/panfrost/lib/kmod/mali_kbase_kmod.c b/src/panfrost/lib/kmod/mali_kbase_kmod.c
+index 45a39bfb..13b8f914 100644
+--- a/src/panfrost/lib/kmod/mali_kbase_kmod.c
++++ b/src/panfrost/lib/kmod/mali_kbase_kmod.c
+@@ -388,6 +388,7 @@ struct mali_kbase_kmod_dev {
+    struct mali_kbase_d9000_policy d9000_policy;
+    bool g715_core_id_tls_enabled;
+    bool g715_deferred_tls_enabled;
++   bool mt6899_g720;
+    unsigned g720_multi_endpoints;
+    struct basep_cs_group_control *csf_groups;
+    struct basep_cs_stream_control *csf_streams;
+@@ -1170,11 +1171,12 @@ mali_kbase_kmod_get_endpoint_policy(const struct pan_kmod_dev *dev)
+        dev->driver.version.minor == 30 && iface->glb_version == 0x030a0000) {
+       policy.requested = debug_get_option_panvk_kbase_g925_multi_endpoints() & 3;
+       policy.local_coherent = debug_get_option_panvk_kbase_g925_local_coherent();
+-   } else if (dev->props.gpu_id == 0xc8700000 &&
+-              dev->driver.version.minor == 21 &&
+-              iface->glb_version == 0x03060000) {
++   } else if (iface->glb_version == 0x03060000) {
+       const struct mali_kbase_kmod_dev *kbase_dev =
+          container_of(dev, const struct mali_kbase_kmod_dev, base);
++      if (!kbase_dev->mt6899_g720 &&
++          !(dev->props.gpu_id == 0xc8700000 && dev->driver.version.minor == 21))
++         return policy;
+       policy.requested = kbase_dev->g720_multi_endpoints;
+       policy.local_coherent = policy.requested &&
+          debug_get_option_panvk_kbase_g720_local_coherent();
+@@ -2040,16 +2042,22 @@ mali_kbase_init_g720_endpoints(struct mali_kbase_kmod_dev *kbase_dev,
+ {
+    unsigned defaults = 0;
+ #if DETECT_OS_ANDROID
+-   /* MT6989 (Dimensity 9300) is the validated G720 profile. Do not enable
+-    * other G720 SoCs or a different kernel/firmware ABI by GPU family alone. */
+-   if (!driver->is_drm && props->gpu_id == 0xc8700000 &&
+-       driver->version.major == 1 && driver->version.minor == 21 &&
++   /* MT6899 has seven non-contiguous cores and a newer kbase ABI.
++    * Do not inherit MT6989's allocator or residency policy. */
++   if (!driver->is_drm && driver->version.major == 1 &&
+        kbase_dev->csf_iface.valid &&
+        kbase_dev->csf_iface.glb_version == 0x03060000) {
+       char platform[PROP_VALUE_MAX] = {0};
+-      if (__system_property_get("ro.board.platform", platform) > 0 &&
+-          strcmp(platform, "mt6989") == 0)
+-         defaults = 3;
++      if (__system_property_get("ro.board.platform", platform) > 0) {
++         kbase_dev->mt6899_g720 =
++            props->gpu_id == 0xc8700010 && props->gpu_variant == 4 &&
++            props->shader_present == 0x150055 && driver->version.minor == 30 &&
++            strcmp(platform, "mt6899") == 0;
++         if (kbase_dev->mt6899_g720 ||
++             (props->gpu_id == 0xc8700000 && driver->version.minor == 21 &&
++              strcmp(platform, "mt6989") == 0))
++            defaults = 3;
++      }
+    }
+ #else
+    (void)driver;
+@@ -2059,6 +2067,10 @@ mali_kbase_init_g720_endpoints(struct mali_kbase_kmod_dev *kbase_dev,
+     * Cache the selection, avoiding property/environment reads per BO. */
+    kbase_dev->g720_multi_endpoints = debug_get_num_option(
+       "PANVK_KBASE_G720_MULTI_ENDPOINTS", defaults) & 3;
++   if (kbase_dev->mt6899_g720)
++      mesa_logi("PanVK MT6899 G720 MC7 R3 gpu=c8700010 uapi=1.30 "
++                "csf=03060000 requested_endpoints=%u",
++                kbase_dev->g720_multi_endpoints);
+ }
+ 
+ static bool
+diff --git a/src/panfrost/vulkan/panvk_android.c b/src/panfrost/vulkan/panvk_android.c
+index a53de5dc..d3910372 100644
+--- a/src/panfrost/vulkan/panvk_android.c
++++ b/src/panfrost/vulkan/panvk_android.c
+@@ -118,6 +118,14 @@ panvk_android_select_import_fd(struct panvk_device *dev,
+       struct stat before, after;
+       if (fd < 0 || fstat(fd, &before))
+          continue;
++
++      /* MT6899 gralloc includes a shared-memory metadata fd. Only shmem
++       * and hugetlb files support seals. A positive identification excludes
++       * a DMA-BUF, while an unsupported query still takes the import path. */
++#ifdef F_GET_SEALS
++      if (handle->numFds > 1 && fcntl(fd, F_GET_SEALS) >= 0)
++         continue;
++#endif
+       uint64_t size;
+       if (!panvk_android_fd_extent(fd, &size) || size > SIZE_MAX ||
+           (strict && (uint64_t)before.st_size != size))
+@@ -151,8 +159,10 @@ panvk_android_select_import_fd(struct panvk_device *dev,
+ }
+ 
+ static int
+-panvk_android_import_fd(struct panvk_device *dev, const native_handle_t *handle)
++panvk_android_resolve_fd(struct panvk_device *dev, const native_handle_t *handle,
++                         struct panvk_android_fd_info *info)
+ {
++   *info = (struct panvk_android_fd_info){.fd = -1};
+    const bool strict = panvk_android_strict_fd_query(dev);
+    if (!strict) {
+       const int fd = panvk_android_pick_import_fd(dev, handle);
+@@ -160,9 +170,15 @@ panvk_android_import_fd(struct panvk_device *dev, const native_handle_t *handle)
+          return fd;
+    }
+ 
++   return panvk_android_select_import_fd(dev, handle, strict, info) == VK_SUCCESS
++             ? info->fd : -1;
++}
++
++static int
++panvk_android_import_fd(struct panvk_device *dev, const native_handle_t *handle)
++{
+    struct panvk_android_fd_info info;
+-   return panvk_android_select_import_fd(dev, handle, strict, &info) == VK_SUCCESS
+-             ? info.fd : -1;
++   return panvk_android_resolve_fd(dev, handle, &info);
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+@@ -171,8 +187,21 @@ panvk_GetAndroidHardwareBufferPropertiesANDROID(
+    VkAndroidHardwareBufferPropertiesANDROID *properties)
+ {
+    VK_FROM_HANDLE(panvk_device, dev, device);
+-   const int fd = panvk_android_import_fd(
+-      dev, AHardwareBuffer_getNativeHandle(buffer));
++   struct panvk_android_fd_info info;
++   const int fd = panvk_android_resolve_fd(
++      dev, AHardwareBuffer_getNativeHandle(buffer), &info);
++   if (fd < 0)
++      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
++
++   /* Multi-FD gralloc handles on MT6899 need a KBASE import to select
++    * the pixel DMA-BUF. Reuse that verified result only within this call.
++    * Single-FD and direct paths still need the common memory query. */
++   if (info.memory_type_bits) {
++      properties->allocationSize = info.size;
++      properties->memoryTypeBits = info.memory_type_bits;
++      return vk_android_get_ahb_format_properties(&dev->vk, buffer, properties);
++   }
++
+    uint64_t extent;
+    if (!panvk_android_fd_extent(fd, &extent))
+       return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 84e6d38f..fef6c6c3 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -98,6 +98,8 @@ static alignas(8) uint64_t d9000_process_heap_used;
+ static alignas(8) uint64_t tested_g715_process_heap_used;
+ static alignas(8) uint64_t tested_g720_process_heap_used;
+ 
++DEBUG_GET_ONCE_NUM_OPTION(panvk_memory_reserve_mb, "PANVK_MEMORY_RESERVE_MB", 0)
++
+ /* A monitoring VkInstance must see the allocations of the rendering instance.
+  * Keep this G720 policy opt-in while application testing is in progress. */
+ DEBUG_GET_ONCE_BOOL_OPTION(panvk_g720_process_memory_budget,
+@@ -1403,7 +1405,7 @@ panvk_GetPhysicalDeviceMemoryProperties2(
+           */
+          uint64_t available;
+          const int reserve_override =
+-            debug_get_num_option("PANVK_MEMORY_RESERVE_MB", 0);
++            debug_get_option_panvk_memory_reserve_mb();
+          if ((process_uma || reserve_override > 0) &&
+              os_get_available_system_memory(&available)) {
+             /* Diagnostic control for establishing how much UMA headroom a
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 18811256..fcfabc0d 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -1457,12 +1457,15 @@ panvk_preprocess_nir(struct vk_physical_device *vk_pdev,
+ }
+ 
+ #if PAN_ARCH == 12
++DEBUG_GET_ONCE_BOOL_OPTION(g720_array_select, "PANVK_G720_ARRAY_SELECT", true)
++DEBUG_GET_ONCE_BOOL_OPTION(g720_linked_clip, "PANVK_G720_LINKED_CLIP", true)
++
+ static bool
+ panvk_g720_array_select_enabled(struct vk_physical_device *device)
+ {
+    const struct panvk_physical_device *pdev = to_panvk_physical_device(device);
+    return pan_prod_id(pdev->kmod.dev->props.gpu_id) == PAN_PROD_ID(12, 8, 0) &&
+-          debug_get_bool_option("PANVK_G720_ARRAY_SELECT", true);
++          debug_get_option_g720_array_select();
+ }
+ 
+ #endif
+@@ -1502,7 +1505,7 @@ panvk_linked_clip_candidate(struct vk_physical_device *device,
+ #if PAN_ARCH == 12
+    const bool enabled =
+       pan_prod_id(pdev->kmod.dev->props.gpu_id) == PAN_PROD_ID(12, 8, 0) &&
+-      debug_get_bool_option("PANVK_G720_LINKED_CLIP", true);
++      debug_get_option_g720_linked_clip();
+ #elif PAN_ARCH == 13
+    const bool enabled = pdev->kmod.dev->props.gpu_id == 0xd8300015 &&
+                         debug_get_option_g925_linked_clip();
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+index 879fe04f..dc0816c8 100644
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -1141,12 +1141,10 @@ finish:
+ }
+ 
+ VkResult
+-vk_android_get_ahb_properties_for_fd(
+-   VkDevice device_h, const struct AHardwareBuffer *buffer, int fd,
+-   VkDeviceSize allocation_size,
++vk_android_get_ahb_format_properties(
++   struct vk_device *device, const struct AHardwareBuffer *buffer,
+    VkAndroidHardwareBufferPropertiesANDROID *pProperties)
+ {
+-   VK_FROM_HANDLE(vk_device, device, device_h);
+    VkResult result;
+ 
+    VkAndroidHardwareBufferFormatPropertiesANDROID *format_prop = NULL;
+@@ -1213,6 +1211,21 @@ vk_android_get_ahb_properties_for_fd(
+       }
+    }
+ 
++   return VK_SUCCESS;
++}
++
++VkResult
++vk_android_get_ahb_properties_for_fd(
++   VkDevice device_h, const struct AHardwareBuffer *buffer, int fd,
++   VkDeviceSize allocation_size,
++   VkAndroidHardwareBufferPropertiesANDROID *pProperties)
++{
++   VK_FROM_HANDLE(vk_device, device, device_h);
++   VkResult result =
++      vk_android_get_ahb_format_properties(device, buffer, pProperties);
++   if (result != VK_SUCCESS)
++      return result;
++
+    pProperties->allocationSize = allocation_size;
+ 
+    VkMemoryFdPropertiesKHR fd_props = {
+diff --git a/src/vulkan/runtime/vk_android.h b/src/vulkan/runtime/vk_android.h
+index 54930898..dc07e261 100644
+--- a/src/vulkan/runtime/vk_android.h
++++ b/src/vulkan/runtime/vk_android.h
+@@ -103,6 +103,11 @@ vk_android_init_deferred_image(struct vk_device *device,
+ 
+ struct AHardwareBuffer;
+ 
++/* Fill the format pNext chain independently of the driver's memory query. */
++VkResult vk_android_get_ahb_format_properties(
++   struct vk_device *device, const struct AHardwareBuffer *buffer,
++   VkAndroidHardwareBufferPropertiesANDROID *properties);
++
+ /* The driver selects a supported payload and validates its extent; common
+  * format-property handling must query the same FD as the eventual import. */
+ VkResult vk_android_get_ahb_properties_for_fd(
+diff --git a/src/vulkan/runtime/vk_pipeline_cache.c b/src/vulkan/runtime/vk_pipeline_cache.c
+index b9a025bf..3f98018f 100644
+--- a/src/vulkan/runtime/vk_pipeline_cache.c
++++ b/src/vulkan/runtime/vk_pipeline_cache.c
+@@ -44,6 +44,8 @@
+    if (cache->base.client_visible)                                             \
+       vk_logw(VK_LOG_OBJS(cache), __VA_ARGS__)
+ 
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_cache_trace, "PANVK_DEBUG_CACHE_PROVENANCE", false)
++
+ /* Optional CPU cache provenance, not shader execution or GPU ownership evidence.
+  * Keys are exact bytes (or explicitly truncated); the ordinal is process-local
+  * observation order, never an application pipeline or submission identity.
+@@ -55,7 +57,7 @@ vk_pipeline_cache_observe(struct vk_pipeline_cache *cache,
+    static unsigned observations;
+    if (cache->base.device->physical->properties.driverID !=
+           VK_DRIVER_ID_MESA_PANVK ||
+-       !debug_get_bool_option("PANVK_DEBUG_CACHE_PROVENANCE", false))
++       !debug_get_option_panvk_cache_trace())
+       return;
+ 
+    unsigned ordinal = p_atomic_read(&observations);
+@@ -98,7 +100,7 @@ vk_pipeline_cache_observe_selection(struct vk_pipeline_cache *cache,
+    static unsigned observations;
+    if (cache->base.device->physical->properties.driverID !=
+           VK_DRIVER_ID_MESA_PANVK ||
+-       !debug_get_bool_option("PANVK_DEBUG_CACHE_PROVENANCE", false))
++       !debug_get_option_panvk_cache_trace())
+       return;
+ 
+    unsigned ordinal = p_atomic_read(&observations);

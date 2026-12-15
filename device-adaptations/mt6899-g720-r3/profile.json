@@ -1,0 +1,15 @@
+{
+  "profile": "mt6899-g720-mc7-v12-csf-r3",
+  "gpu": "Mali-G720 MC7",
+  "gpuId": "0xc8700010",
+  "variant": 4,
+  "shaderPresent": "0x150055",
+  "panArch": 12,
+  "frontend": "CSF",
+  "kernelInterface": "mali_kbase",
+  "kernelUapi": "1.30",
+  "csfGlobalVersion": "0x03060000",
+  "androidBoardPlatform": "mt6899",
+  "testedMesaBase": "ae54fbe4015b3c7ff551d9b909d066e33b5c7bcc",
+  "status": "device-tested R3 overlay; not registered in or applied by the D77-b1-source universal build"
+}
