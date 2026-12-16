@@ -1,0 +1,127 @@
+Subject: panvk: use synchronous Android image release on MT6897 Kbase
+
+A stalled GPU can leave an outstanding native release fence on this
+device. Avoid asynchronous release and the optional KCPU wait path
+on this board. This is a conservative experimental fallback. It may
+reduce throughput and does not resolve GPU faults or kernel defects.
+
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -49,6 +49,9 @@
+
+ #ifdef VK_USE_PLATFORM_ANDROID_KHR
+ #include <android/native_window.h>
++#include <sys/system_properties.h>
++#include "util/stack_array.h"
++#include "vk_queue.h"
+ #include <android/hardware_buffer.h>
+ #include "wsi_common_private.h"
+ #include "panvk_android.h"
+@@ -830,21 +833,72 @@
+ }
+
+ #ifdef VK_USE_PLATFORM_ANDROID_KHR
++static bool
++panvk_android_mt6897_release_cpu_wait(const struct vk_device *dev)
++{
++   const struct panvk_physical_device *phys =
++      to_panvk_physical_device(dev->physical);
++   char board[PROP_VALUE_MAX];
++   return phys->kbase_node_path[0] &&
++          __system_property_get("ro.board.platform", board) > 0 &&
++          strcmp(board, "mt6897") == 0;
++}
++
++static VkResult
++panvk_android_release_cpu_wait(struct vk_queue *queue, VkQueue handle,
++                                uint32_t wait_count,
++                                const VkSemaphore *semaphores, int *fence_fd)
++{
++   struct vk_device *dev = queue->base.device;
++   if (wait_count) {
++      STACK_ARRAY(VkSemaphoreSubmitInfo, waits, wait_count);
++      if (!waits)
++         return VK_ERROR_OUT_OF_HOST_MEMORY;
++      for (uint32_t i = 0; i < wait_count; i++) {
++         waits[i] = (VkSemaphoreSubmitInfo){
++            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
++            .semaphore = semaphores[i],
++            .stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
++         };
++      }
++      const VkSubmitInfo2 submit = {
++         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
++         .waitSemaphoreInfoCount = wait_count,
++         .pWaitSemaphoreInfos = waits,
++      };
++      VkResult result = dev->dispatch_table.QueueSubmit2(handle, 1, &submit,
++                                                        VK_NULL_HANDLE);
++      STACK_ARRAY_FINISH(waits);
++      if (result != VK_SUCCESS)
++         return result;
++   }
++
++   /* AOSP's native-buffer contract permits -1 only after the waits and
++    * preceding queue work complete. Do not export a KCPU fence on MT6897. */
++   VkResult result = dev->dispatch_table.QueueWaitIdle(handle);
++   if (result == VK_SUCCESS)
++      *fence_fd = -1;
++   return result;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ panvk_QueueSignalReleaseImageANDROID(VkQueue queue,
+                                      uint32_t waitSemaphoreCount,
+                                      const VkSemaphore *pWaitSemaphores,
+                                      VkImage image, int *pNativeFenceFd)
+ {
+-   if (likely(!panvk_fps_enabled()))
+-      return vk_common_QueueSignalReleaseImageANDROID(
+-         queue, waitSemaphoreCount, pWaitSemaphores, image, pNativeFenceFd);
+-
+-   const uint64_t now = os_time_get_nano();
+-   VkResult result = vk_common_QueueSignalReleaseImageANDROID(
+-      queue, waitSemaphoreCount, pWaitSemaphores, image, pNativeFenceFd);
++   VK_FROM_HANDLE(vk_queue, vk_queue, queue);
++   bool cpu_wait = panvk_android_mt6897_release_cpu_wait(vk_queue->base.device);
++   bool log_fps = panvk_fps_enabled();
++   const uint64_t now = log_fps ? os_time_get_nano() : 0;
++   VkResult result = cpu_wait ?
++      panvk_android_release_cpu_wait(vk_queue, queue, waitSemaphoreCount,
++                                     pWaitSemaphores, pNativeFenceFd) :
++      vk_common_QueueSignalReleaseImageANDROID(queue, waitSemaphoreCount,
++                                                pWaitSemaphores, image,
++                                                pNativeFenceFd);
+
+-   if (result == VK_SUCCESS)
++   if (log_fps && result == VK_SUCCESS)
+       panvk_fps_log_present(now);
+    return result;
+ }
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -38,6 +38,9 @@
+ #include <fcntl.h>
+ #include <linux/dma-heap.h>
+ #include <stdlib.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include <string.h>
+ #include <sys/ioctl.h>
+ #include <poll.h>
+@@ -1488,7 +1491,13 @@
+     * net loss for the sub-millisecond waits common in lightweight scenes.
+     * It remains useful for profiling long waits and as the building block
+     * for future async WSI fence export. */
+-   if (is_csf && kcpu_sync && !strcmp(kcpu_sync, "1")) {
++   bool allow_kcpu_wait = true;
++#ifdef __ANDROID__
++   char board[PROP_VALUE_MAX];
++   allow_kcpu_wait = __system_property_get("ro.board.platform", board) <= 0 ||
++                     strcmp(board, "mt6897") != 0;
++#endif
++   if (is_csf && allow_kcpu_wait && kcpu_sync && !strcmp(kcpu_sync, "1")) {
+       struct kbase_ioctl_kcpu_queue_new create = { 0 };
+       if (!ioctl(fd, KBASE_IOCTL_KCPU_QUEUE_CREATE, &create)) {
+          kbase_dev->kcpu.id = create.id;

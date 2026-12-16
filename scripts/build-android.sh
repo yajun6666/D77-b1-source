@@ -69,7 +69,7 @@ fi
 printf '%s' "$REL_NOW" > "$BDIR/.panvk_release"
 LOG="$BDIR.log"; RECONF=""; [ -f "$BDIR/build.ninja" ] && RECONF="--reconfigure"
 set --
-if [ "$PROFILE" = "d8000-universal" ]; then
+if [ "$PROFILE" = "d8000-universal" ] || [ "$PROFILE" = "g615-mt6897-8300-csf" ]; then
   set -- -Dtools= -Dexpat=disabled -Dxmlconfig=disabled
 fi
 meson setup "$@" $RECONF "$BDIR" "$MESA" --cross-file "$BDIR.cross.ini" \

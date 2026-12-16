@@ -1,0 +1,49 @@
+Subject: panvk: complete the standalone MT6897 CSF structures
+
+The JM stack normally provides the chunk limit and pool corrections.
+This profile does not load JM or the optional geometry pool.
+
+--- a/src/panfrost/libpan/tess_draw.h
++++ b/src/panfrost/libpan/tess_draw.h
+@@ -117,6 +117,7 @@
+
+    uint32_t indexed;
+    uint32_t max_verts;
++   uint32_t max_insts;
+    uint32_t prim;
+    /* Strip topology with primitive restart. */
+    uint32_t restart;
+--- a/src/panfrost/vulkan/panvk_cmd_pool.c
++++ b/src/panfrost/vulkan/panvk_cmd_pool.c
+@@ -127,7 +127,7 @@
+    return v && pan_arch(pdev->kmod.dev->props.gpu_id) >= 10;
+ }
+
+-#define PANVK_CMD_POOL_BO_POOLS 6
++#define PANVK_CMD_POOL_BO_POOLS 5
+
+ /* csf-v11 231: 226 kept only what the last reset gave back (+25%), so a pool
+  * whose recordings vary in size freed BOs at a light reset and allocated
+@@ -154,9 +154,8 @@
+    out[0] = &pool->cs_bo_pool;
+    out[1] = &pool->desc_bo_pool;
+    out[2] = &pool->varying_bo_pool;
+-   out[3] = &pool->gs_bo_pool;
+-   out[4] = &pool->tls_bo_pool;
+-   out[5] = &pool->tls_big_bo_pool;
++   out[3] = &pool->tls_bo_pool;
++   out[4] = &pool->tls_big_bo_pool;
+ }
+
+ static void
+--- a/src/panfrost/vulkan/panvk_cmd_pool.h
++++ b/src/panfrost/vulkan/panvk_cmd_pool.h
+@@ -22,7 +22,7 @@
+     * each free list got back at one reset, in this window of resets and the
+     * previous one. */
+    struct {
+-      uint32_t cur[6], prev[6];
++      uint32_t cur[5], prev[5];
+       uint32_t resets;
+    } autotrim;
+ };

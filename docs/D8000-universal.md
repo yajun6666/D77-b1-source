@@ -21,7 +21,9 @@ sh scripts/validate-binary.sh --abi android dist/android-d8000-universal/libvulk
 python3 scripts/compute-patch-series-id.py --profile d8000-universal
 ```
 
-The default lock digest uses the default g615-v11-csf profile. The universal profile digest is `sha256:84828822528a9548d7821e89248916bccc6f7cbe84dee2869f9f9818473a9e95`. Both include the same pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b`. The validation build used that commit's archive (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`) with MESA_GIT_SHA1_OVERRIDE set to the pin. All 244 patches applied without offsets or fuzz. The stripped test library SHA-256 was `9a17e999d1dd5fb7d67c2b7cc1611887ecf76753873973ffd02c82cae44d0189`.
+The default lock digest uses the default g615-v11-csf profile. The universal profile digest is `sha256:a3321b07d0153042a330ab33ef7f57fd640e83881ba6d4ba142297c47dd20e9f`. Both include the same pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b`. The validation build used that commit's archive (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`) with MESA_GIT_SHA1_OVERRIDE set to the pin. All 244 patches applied without offsets or fuzz. The stripped test library SHA-256 was `9a17e999d1dd5fb7d67c2b7cc1611887ecf76753873973ffd02c82cae44d0189`.
+
+The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md) use a separate profile. The digest covers all patch files, including unselected ones. Adding the MT6897 series changed the digest from `sha256:84828822528a9548d7821e89248916bccc6f7cbe84dee2869f9f9818473a9e95`. Replaying the 244 universal patches produced the same source tree as at 83f1d30. The library hash above belongs to the earlier build.
 
 ## Device selection
 

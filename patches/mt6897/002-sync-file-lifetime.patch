@@ -1,0 +1,123 @@
+Subject: panvk: release imported Kbase sync files on consumption and replacement
+
+Close owned duplicate descriptors under the payload lock, retaining a
+timed-out waiter for retry. Recompute finite waits on interruption and
+handle POLLNVAL as an invalid external handle instead of a signal.
+
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -16,6 +16,7 @@
+ #if defined(HAVE_PAN_KMOD_KBASE)
+ #include <errno.h>
+ #include <fcntl.h>
++#include <limits.h>
+ #include <poll.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
+@@ -694,6 +695,12 @@
+ {
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    mtx_lock(&ks->mutex);
++   /* The wait callback may be using the imported fd without this lock. */
++   if (ks->state == KBASE_CPU_SYNC_WAITING) {
++      mtx_unlock(&ks->mutex);
++      return VK_ERROR_UNKNOWN;
++   }
++   kbase_sync_file_waiter_free(ks);
+    ks->state = KBASE_CPU_SYNC_SIGNALED;
+    ks->result = VK_SUCCESS;
+    ks->pending_data = NULL;
+@@ -709,6 +716,7 @@
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    mtx_lock(&ks->mutex);
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   kbase_sync_file_waiter_free(ks);
+    ks->state = KBASE_CPU_SYNC_RESET;
+    ks->result = VK_SUCCESS;
+    ks->pending_data = NULL;
+@@ -740,6 +748,7 @@
+     * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
+     * in-progress wait on the old payload would be a genuine bug. */
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   kbase_sync_file_waiter_free(ks);
+    ks->pending_data = data;
+    ks->pending_wait = wait;
+    memcpy(ks->targets, targets, sizeof(ks->targets));
+@@ -819,6 +828,9 @@
+          VkResult result = wait(data, targets, abs_timeout_ns);
+
+          mtx_lock(&ks->mutex);
++         /* Timeouts keep the imported payload live for a subsequent wait. */
++         if (result != VK_TIMEOUT)
++            kbase_sync_file_waiter_free(ks);
+          if (result == VK_SUCCESS) {
+             ks->state = KBASE_CPU_SYNC_SIGNALED;
+             ks->pending_data = NULL;
+@@ -912,6 +924,7 @@
+    mtx_lock(&second->mutex);
+    assert(ks_src->state != KBASE_CPU_SYNC_WAITING);
+    assert(ks_dst->state != KBASE_CPU_SYNC_WAITING);
++   kbase_sync_file_waiter_free(ks_dst);
+
+    ks_dst->state = ks_src->state;
+    ks_dst->result = ks_src->result;
+@@ -946,29 +959,29 @@
+    if (waiter->fd < 0)
+       return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+
+-   int timeout_ms;
+-   if (abs_timeout_ns == 0xFFFFFFFFFFFFFFFFULL) {
+-      timeout_ms = -1;
+-   } else {
+-      uint64_t now = os_time_get_nano();
+-      if (abs_timeout_ns <= now)
+-         timeout_ms = 0;
+-      else
+-         timeout_ms = (int)((abs_timeout_ns - now) / 1000000ull);
+-   }
+-
+    struct pollfd pfd = {
+       .fd = waiter->fd,
+       .events = POLLIN | POLLERR | POLLHUP,
+    };
+
+    while (true) {
++      int timeout_ms = -1;
++      if (abs_timeout_ns != UINT64_MAX) {
++         uint64_t now = os_time_get_nano();
++         uint64_t ns = abs_timeout_ns > now ? abs_timeout_ns - now : 0;
++         uint64_t ms = ns / 1000000ull + (ns % 1000000ull != 0);
++         timeout_ms = (int)MIN2(ms, (uint64_t)INT_MAX);
++      }
+       int ret = poll(&pfd, 1, timeout_ms);
+       if (ret > 0) {
++         if (pfd.revents & POLLNVAL)
++            return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+          if (pfd.revents & (POLLERR | POLLHUP))
+             return VK_ERROR_DEVICE_LOST;
+          return VK_SUCCESS;
+       } else if (ret == 0) {
++         if (timeout_ms == INT_MAX && os_time_get_nano() < abs_timeout_ns)
++            continue;
+          return VK_TIMEOUT;
+       } else if (errno != EINTR && errno != EAGAIN) {
+          return VK_ERROR_UNKNOWN;
+@@ -994,8 +1007,6 @@
+                                 struct vk_sync *sync,
+                                 int sync_file)
+ {
+-   struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+-
+    if (sync_file < 0) {
+       return vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE,
+                        "Invalid sync_file fd: %d", sync_file);
+@@ -1014,9 +1025,5 @@
+
+    uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT] = {0};
+
+-   mtx_lock(&ks->mutex);
+-   kbase_sync_file_waiter_free(ks);
+-   mtx_unlock(&ks->mutex);
+-
+    panvk_kbase_sync_set_pending(sync, waiter, kbase_sync_file_wait_func, targets,
+                                 NULL);

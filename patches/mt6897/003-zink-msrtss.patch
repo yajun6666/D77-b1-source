@@ -1,0 +1,67 @@
+Subject: panvk: avoid eager MSRTSS backing for Zink on MT6897
+
+Keep the advertised extension and feature in sync. Other clients
+and devices retain their original multisampling capabilities.
+
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -10,6 +10,10 @@
+  */
+
+ #include <sys/sysmacros.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#include <string.h>
++#endif
+
+ #include "git_sha1.h"
+
+@@ -37,6 +41,28 @@
+ #define RESERVED_UBO_COUNT                   6
+ #define MAX_INLINE_UNIFORM_BLOCK_DESCRIPTORS (32 - RESERVED_UBO_COUNT)
+
++/* Zink can request MSRTSS for ordinary single-sample textures. PanVK
++ * eagerly backs the additional sample counts, exhausting shared memory
++ * on MT6897. Let this Zink stack resolve explicit MSAA images instead.
++ * MT6878 shares the GPU ID, so check the platform independently.
++ */
++static bool
++panvk_mt6897_has_msrtss(const struct panvk_physical_device *device,
++                       const struct panvk_instance *instance)
++{
++#ifdef __ANDROID__
++   const char *engine = instance->vk.app_info.engine_name;
++   char board[PROP_VALUE_MAX];
++   if (PAN_ARCH == 11 && device->kbase_node_path[0] &&
++       device->kmod.dev->props.gpu_id == 0xb8a31030 &&
++       engine && !strcmp(engine, "mesa zink") &&
++       __system_property_get("ro.board.platform", board) > 0 &&
++       !strcmp(board, "mt6897"))
++      return false;
++#endif
++   return true;
++}
++
+ void
+ panvk_per_arch(get_physical_device_extensions)(
+    const struct panvk_physical_device *device,
+@@ -194,7 +220,8 @@
+       .EXT_pageable_device_local_memory = PAN_ARCH >= 10,
+       .EXT_non_seamless_cube_map = true,
+       .EXT_mutable_descriptor_type = PAN_ARCH >= 9,
+-      .EXT_multisampled_render_to_single_sampled = true,
++      .EXT_multisampled_render_to_single_sampled =
++         panvk_mt6897_has_msrtss(device, instance),
+       .EXT_multi_draw = PAN_ARCH >= 10,
+       .EXT_physical_device_drm = true,
+       .EXT_pipeline_creation_cache_control = true,
+@@ -790,7 +817,8 @@
+ #endif
+
+       /* VK_EXT_multisampled_render_to_single_sampled */
+-      .multisampledRenderToSingleSampled = true,
++      .multisampledRenderToSingleSampled =
++         panvk_mt6897_has_msrtss(device, instance),
+
+ #ifdef PANVK_USE_WSI_PLATFORM
+       /* VK_EXT_present_timing */

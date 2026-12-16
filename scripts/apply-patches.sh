@@ -25,11 +25,20 @@ else
 fi
 # Universal ICD: jm-v7 (Bifrost v6/v7 kbase unblock) follows jm-v9.
 if [ "$PROFILE" = "g615-v11-csf" ]; then SERIES="$SERIES jm-v9 jm-v7"; fi
+if [ "$PROFILE" = "g615-mt6897-8300-csf" ]; then SERIES="$SERIES mt6897"; fi
 echo "profile=$PROFILE arch=$ARCH frontend=$FRONTEND series: $SERIES"
 git -C "$MESA" status --porcelain | head -n 5
 APPLIED=0
 for fam in $SERIES; do
-  for p in "$ROOT"/patches/"$fam"/*.patch; do
+  set -- "$ROOT"/patches/"$fam"/*.patch
+  # The standalone MT6897 CSF build also needs the shared Kbase release fix.
+  if [ "$fam" = "mt6897" ]; then
+    set -- "$ROOT/patches/jm-v9/040-kbase-android-release-submit.patch" "$@"
+    for required do
+      [ -f "$required" ] || { echo "Missing MT6897 patch: $required" >&2; exit 1; }
+    done
+  fi
+  for p do
     [ -e "$p" ] || continue
     echo "APPLY [$fam] $(basename "$p")"
     RECOUNT=""

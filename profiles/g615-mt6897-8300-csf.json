@@ -1,0 +1,27 @@
+{
+  "profile": "g615-mt6897-8300-csf",
+  "device": "Xiaomi 2311DRK48C",
+  "model": "2311DRK48C",
+  "codename": "duchamp",
+  "soc": "MediaTek Dimensity 8300",
+  "socId": "MT6897",
+  "gpu": "Mali-G615 MC6",
+  "gpuId": "0xb8a31030",
+  "gpuIdString": "Mali-G615 6 cores r1p3 0xb8a31030",
+  "panArch": 11,
+  "frontend": "CSF",
+  "kernelInterface": "mali_kbase",
+  "node": "/dev/mali0",
+  "android": "16 (HyperOS OS3.0.305.0.WNLCNXM)",
+  "kernel": "6.1.138-android14-11-g6ab8c9a86a33-ab14396278",
+  "kbaseUapi": "1.20",
+  "selectionKey": {
+    "pan_arch": 11,
+    "gpu_id": "0xb8a31030",
+    "frontend": "CSF",
+    "kbase_uapi": "1.20"
+  },
+  "systemVulkanDriver": "v1.r44p1-01eac0.999bbcba36b4ca04774e2b05d5802dc0",
+  "gameHub": "7.0.0",
+  "status": "experimental CPU-wait build, partial game validation, kernel panic investigation open"
+}
