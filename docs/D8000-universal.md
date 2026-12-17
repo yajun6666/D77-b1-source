@@ -1,6 +1,6 @@
 # D8000-b1 universal Android build
 
-Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds four patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
+Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds six patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
 
 ## Build
 
@@ -21,15 +21,23 @@ sh scripts/validate-binary.sh --abi android dist/android-d8000-universal/libvulk
 python3 scripts/compute-patch-series-id.py --profile d8000-universal
 ```
 
-The default lock digest uses the default g615-v11-csf profile. The universal profile digest is `sha256:a3321b07d0153042a330ab33ef7f57fd640e83881ba6d4ba142297c47dd20e9f`. Both include the same pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b`. The validation build used that commit's archive (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`) with MESA_GIT_SHA1_OVERRIDE set to the pin. All 244 patches applied without offsets or fuzz. The stripped test library SHA-256 was `9a17e999d1dd5fb7d67c2b7cc1611887ecf76753873973ffd02c82cae44d0189`.
+The default lock digest uses the default g615-v11-csf profile. The universal profile digest is `sha256:e043047f38a6a81e1bc4471c89a27949373b39dd98ede77b99aaeac47bd49131`. Both include the same pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b`. The validation build used that commit's archive (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`) with MESA_GIT_SHA1_OVERRIDE set to the pin. All 246 patches applied without offsets or fuzz. The stripped test library SHA-256 was `026740b0c620e98d58b1ec8d4d07510e86f57c383f74bd17ef8f4cc03923613d`.
 
-The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md) use a separate profile. The digest covers all patch files, including unselected ones. Adding the MT6897 series changed the digest from `sha256:84828822528a9548d7821e89248916bccc6f7cbe84dee2869f9f9818473a9e95`. Replaying the 244 universal patches produced the same source tree as at 83f1d30. The library hash above belongs to the earlier build.
+The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md) use a separate profile. The digest covers all patch files, including unselected ones. Adding the MT6897 series changed the digest from `sha256:84828822528a9548d7821e89248916bccc6f7cbe84dee2869f9f9818473a9e95`. Replaying the 244 earlier universal patches reproduced the same source tree as at 83f1d30; adding d8000 005-006 changes the digest to the value above.
 
 ## Device selection
 
 - MT6899 uses the physical seven-core mask for the 112-byte CSF group request and resolves the AHB payload once per property query. This requires the board, GPU ID, variant 4, core mask, CSF firmware and uAPI in the tested configuration. Set PANVK_MT6899_DISABLE=1 to use the previous behavior.
 - MT6878 uses the shared CSF path. Its GPU ID also occurs on MT6897. The two-core configuration does not select an MT6897-specific workaround.
 - MT6893 adds one readback usage to the existing RGBA8 mapper fallback. Platform, size, CPU plane and pitch checks remain required. G77 MSRTSS policy is unchanged.
+
+## MT6899 Wine launch fixes, 2026-12-17
+
+Patch 005 lets MT6899 Wine containers opt in to the existing DXVK 2.7.1 WSI fallback with `PANVK_MT6878_WINE_WSI=1`. Patch 004 restricted that opt-in to MT6878, which left MT6899 on the standard presentation path that DXVK 2.7.1 could not complete on the tested GameHub container.
+
+Patch 006 handles null uniform/storage buffer descriptors on v12. Buffer loads through a `NULL_DESCRIPTOR` used its zero base as the memory address instead of failing the bounds check, so DXVK null bindings faulted once the game moved past its first frames into compute-heavy scene loading. On v12 these bindings are now written as zero-sized Buffer descriptors, which the hardware rejects as out of bounds and returns zero for; other architectures keep `NULL_DESCRIPTOR`.
+
+On MT6899 with GameHub, Steam and DXVK 2.7.1 async, Call of Duty: Black Ops III passed first-present validation (`LaunchValidationTrace terminal result=Passed`), rendered visible 3D frames 30-60 seconds after first present, and ran for 246 seconds after first present without a kbase CSF fatal fault or DeviceLost, past the earlier 60-77 second fault window. The 11.5 GB device needed periodic background process cleanup during the loading run and later reaches Android low-memory limits, so this is a startup-path validation rather than a main-menu or gameplay conformance claim.
 
 ## Per-game Wine compatibility on MT6878, 2026-12-16
 

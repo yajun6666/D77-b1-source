@@ -1,0 +1,49 @@
+Purpose: Avoid MT6899 (v12) GPU faults from buffer loads through null descriptors.
+Source/Reference: Mesa v12 descriptor handling; D8000-b1 follow-up.
+Tested GPU: Mali-G720 MC7 (MT6899, gpu_id 0xc8700010)
+Tested Kbase UAPI: CSF 1.30
+Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Dependencies: d8000 004
+Validation test: GameHub Steam container with DXVK 2.7.1 async; first-present validation passes, rendered 3D frames continue, and no kbase CSF fatal fault or DeviceLost is reported past the previous 60-77 second failure window.
+
+diff --git a/src/panfrost/vulkan/panvk_vX_descriptor_set.c b/src/panfrost/vulkan/panvk_vX_descriptor_set.c
+index 254caef..feb59b9 100644
+--- a/src/panfrost/vulkan/panvk_vX_descriptor_set.c
++++ b/src/panfrost/vulkan/panvk_vX_descriptor_set.c
+@@ -93,6 +93,27 @@ write_desc_data(struct panvk_descriptor_set *set, uint32_t binding,
+    } while (0)
+ #endif
+ 
++#if PAN_ARCH == 12
++static void
++write_null_buffer_desc(struct panvk_descriptor_set *set, uint32_t binding,
++                       uint32_t elem)
++{
++   /* v12 loads through NULL_DESCRIPTOR use its zero base as the load address
++    * instead of failing the bounds check. A zero-sized Buffer descriptor makes
++    * the hardware reject the access and return zero.
++    */
++   struct mali_buffer_packed desc;
++   pan_pack(&desc, BUFFER, cfg) {
++      cfg.address = 0;
++      cfg.size = 0;
++   }
++   write_desc(set, binding, elem, &desc, NO_SUBDESC);
++}
++#else
++#define write_null_buffer_desc(set, binding, elem) \
++   write_nulldesc(set, binding, elem, NO_SUBDESC)
++#endif
++
+ static void
+ write_sampler_desc(struct panvk_descriptor_set *set,
+                    const VkDescriptorImageInfo *const pImageInfo,
+@@ -172,7 +193,7 @@ write_buffer_desc(struct panvk_descriptor_set *set,
+                   uint32_t elem, VkDescriptorType type)
+ {
+    if (info->buffer == VK_NULL_HANDLE) {
+-      write_nulldesc(set, binding, elem, NO_SUBDESC);
++      write_null_buffer_desc(set, binding, elem);
+       return;
+    }
+ 
