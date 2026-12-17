@@ -59,6 +59,12 @@ def main():
             rel = p.relative_to(root).as_posix()
             if p.name.startswith(".") or p.name.lower().startswith("readme"):
                 continue
+            # 004 is only applied by the standalone MT6897 profile.
+            # Keep the historical hash inputs (including MT6897 000-003)
+            # for other profiles so their existing artifact IDs stay valid.
+            if (rel == "patches/mt6897/004-queue-idle-presubmit-oom-cleanup.patch"
+                    and args.profile != "g615-mt6897-8300-csf"):
+                continue
             if p.suffix == ".patch" or "/files/" in rel:
                 patch_files.append((rel, p))
 

@@ -1,0 +1,66 @@
+diff --git a/src/vulkan/runtime/vk_queue.c b/src/vulkan/runtime/vk_queue.c
+--- a/src/vulkan/runtime/vk_queue.c
++++ b/src/vulkan/runtime/vk_queue.c
+@@ -1188,16 +1188,18 @@
+    return result;
+ }
+ 
++static struct vk_queue_submit *
++vk_queue_alloc_signal_submit(struct vk_queue *queue)
++{
++   return vk_queue_submit_alloc(queue, 0, 0, 0, 0, 0, 0, 0, 1, false);
++}
++
+ static VkResult
+-vk_queue_signal_sync(struct vk_queue *queue,
+-                     struct vk_sync *sync,
+-                     uint32_t signal_value)
+-{
+-   struct vk_queue_submit *submit = vk_queue_submit_alloc(queue, 0, 0, 0, 0, 0,
+-                                                          0, 0, 1, false);
+-   if (unlikely(submit == NULL))
+-      return vk_error(queue, VK_ERROR_OUT_OF_HOST_MEMORY);
+-
++vk_queue_submit_signal_sync(struct vk_queue *queue,
++                            struct vk_queue_submit *submit,
++                            struct vk_sync *sync,
++                            uint32_t signal_value)
++{
+    vk_queue_submit_add_sync_signal(queue, submit, sync, signal_value);
+ 
+    VkResult result;
+@@ -1219,6 +1221,18 @@
+       UNREACHABLE("Invalid vk_queue::submit.mode");
+    }
+    UNREACHABLE("Invalid timeline mode");
++}
++
++static VkResult
++vk_queue_signal_sync(struct vk_queue *queue,
++                     struct vk_sync *sync,
++                     uint32_t signal_value)
++{
++   struct vk_queue_submit *submit = vk_queue_alloc_signal_submit(queue);
++   if (unlikely(submit == NULL))
++      return vk_error(queue, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   return vk_queue_submit_signal_sync(queue, submit, sync, signal_value);
+ }
+ 
+ void
+@@ -1480,7 +1494,14 @@
+    if (unlikely(result != VK_SUCCESS))
+       return result;
+ 
+-   result = vk_queue_signal_sync(queue, sync, 0);
++   struct vk_queue_submit *submit = vk_queue_alloc_signal_submit(queue);
++   if (unlikely(submit == NULL)) {
++      vk_sync_destroy(queue->base.device, sync);
++      return vk_error(queue, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
++
++   result = vk_queue_submit_signal_sync(queue, submit, sync, 0);
++   /* A deferred submit can remain queued when flushing it fails. */
+    if (unlikely(result != VK_SUCCESS))
+       return result;
+ 
