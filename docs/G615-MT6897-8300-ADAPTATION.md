@@ -113,6 +113,12 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 - `csf-v11/205` 的 `committed` 日志来自 CPU 侧 arena 分配和初始化，不证明相应 draw 已提交或执行。`096` 和 `120` 的历史故障虽有同类异常码，但本次未定位到其触发路径。现有证据不足以归因给 tessellation、tiler heap OOM 或 WSI；不改共享源码、默认特性或堆容量。下一步优先用仓库已有离屏 tessellation 探针建立基线；如能复现，再用有界 GPU 侧进度标记把提交序号、group/CSI 和生产者/消费者进度对齐。全量 `PANVK_DEBUG=trace` 会同步化提交，不能把开 trace 后不复现当作反证。标题坏帧仍需单独对齐同一坏帧的生产者与实际可见 AHB。
 - 通过 GameHub 正常退出并确认本体 PID 清空，回读系统驱动、原 DXVK/VKD3D 和 `WINEDLLOVERRIDES=xinput1_3=b`。本轮未切换直出；清场后未从 UI 回读该开关。只删除本轮的 `PanVK-8300-WSI-control-161dcf7` 导入项及哈希匹配的下载 ZIP，回查导入目录和 ZIP 均不存在、boot ID 未变。原始日志和截图保留在本机 `wandering-sword-199-mali-aba-20261221/a1`，不入库。没有新增严格实景通过项。
 
+### 《逸剑风云决》199 补丁对照：四控制点离屏基线（12 月 21 日）
+
+- 同一台 `duchamp/mt6897`、同一 boot，用与 A1 哈希一致的 199 无插桩 `.so`，在 `adb shell` 独立临时目录直接加载 ICD。探针只跑仓库 `tests/dxvk/vulkan/tessellation` 的 `quad_equal_l4`：64×64 离屏、单个四控制点 patch，与参考三角形绘制逐像素比对。原始 harness、用例和 SPIR-V 头文件均按 `7fff532` 的 Git blob 核对；以 Android NDK r26d 编译为 AArch64 PIE，推送后二次核对可执行文件及 ICD 的 SHA-256。
+- 15:07:16.872～15:07:17.053 单次运行：`Mali-G615 MC6`、`ref_px=1536 px=1536 mismatch=0 PASS`、`TESSELLATION_SMOKE_FAILS=0`，进程退出码 0，该窗口筛选的 logcat 无掉设备。探针直接走裸 Vulkan，不用 GameHub、Wine、DXVK、交换链或游戏的着色器与提交序列；shell 无法读取若干 `vendor.mesa.panvk.kbase.*` 可选属性，shader cache 因不可写而禁用，不能视为 A1 的同运行环境。结果只说明该四控制点基线工作，不能排除游戏特有的 tessellation、渲染同步或 WSI 问题，不恢复 A/B/A，不计实景通过。
+- 未启动本体或导入驱动。只删除本次暂存的程序和 ICD，回查临时目录不存在、boot ID 未变。构建校验、原始输出和清场记录留在本机 `wandering-sword-199-mali-aba-20261221/offscreen-probe`，不入库。
+
 ### 《小小梦魇：增强版》DXGI 模块复核（12 月 21 日）
 
 - 仍用 199 补丁无插桩 PanVK、720p 直出和同一 DXVK/VKD3D 配置，临时移除 `-dx11` 并只添加 DLL/进程日志。本体 `Atlas-Win64-Shipping.exe`（Wine PID `00f8`）实际从 `C:\windows\system32` 加载 native `dxgi.dll`、`d3d12.dll`、`d3d12core.dll`；不是外层启动器的模块。该次新写入的 `Atlas-Win64-Shipping_dxgi.log` 复现 `CreateSwapChainForHwnd: Unsupported device type`，但没有实现版本头。约 87.6 秒后 GameHub 记录 `RuntimeFailed`，没有首帧和帧采样。
@@ -168,7 +174,7 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 
 - 同一「继续罪状」待命战斗，采样前后均为 Dismas 待操作，没有施放技能，720p 直出，DXVK `1.10.3-async`，HUD 为 FL11_1。核对探针包目录 SHA-256 `6831dbfdc10fc2abbd4db5bc7a935324ec08364fe76639089c4c3503d2b17a7c`、SO SHA-256 `cbe44531f2284c35fe7e3cedb2efb2f8e79541791f6ee3b3c70f1dc5fb53bf13`。通过 `/proc/<pid>/cmdline` 确认是 `Darkest Dungeon II.exe` 实际输出探针，而非启动器或其他进程。
 - `GameScope direct#6249` 的 26 次帧环快照连续推进、无断档。499 个新增呈现时间戳覆盖 25.020 秒，约 **19.90 次呈现/秒**（中位数 49.81 ms、P95 66.54 ms、最大 107.86 ms），与无插桩单轮 19.77 次/秒接近，但不能据此量化插桩开销。采样前后有限 logcat 尾段未匹配严重故障，不代表完整日志。
-- 游戏主进程早期有 `csf_publish_return` 和 `csf_cpu_observe`；按同一设备 wall-clock 取战斗采样边界（`13:36:56.307`～`13:37:24.401`），窗口内只留下 9 条 `queue_idle`（36.87～50.82 ms，中位 41.39 ms）和 9 条 `android_release_total`（33.60～61.93 ms，中位 39.76 ms），所有采样返回成功。按同 PID、队列及调用区间匹配，未得到任何唯一嵌套配对；两组时长不能加总，也不能推断每帧都在等或判断是否为同一次调用。窗口内无 CSF 发布/观察样本，不能排除采样间隔、预算和未覆盖的 X11 WSI 线程等待。该探针不是 GPU 时间，不据此更改 QueueWaitIdle 或释放 fence 语义，不计修复。
+- 游戏主进程早期有 `csf_publish_return` 和 `csf_cpu_observe`；按同一设备 wall-clock 取战斗采样边界（`13:36:56.307`～`13:37:24.401`），窗口内只留下 9 条 `queue_idle`（36.87～50.82 ms，中位 41.39 ms）和 9 条 `android_release_total`（33.60～61.93 ms，中位 39.76 ms），所有采样返回成功。按同 PID、队列及调用区间匹配，未得到任何唯一嵌套配对；两组时长不能加总，也不能推断每帧都在等或判断是否为同一次调用。窗口内无 CSF 发布/观察样本。复核 `probe-timing-session.txt`，按 PID、TID、队列和 `mono_ns - submit_ns` 去重，384 条发布记录对应 128 次提交（每次三个子队列），已达到该探针每进程的提交采样上限；最后一条在 `13:34:12.957`，比战斗窗口开始早 163.350 秒。不能用战斗窗口的空样本排除 CSF 等待，也未覆盖共享 X11 WSI 线程等待。后续应将有界提交采样窗口对齐到战斗阶段，并为 release 与其实际内层等待赋同一调用 ID，而不是用两组独立抽样推断因果。该探针不是 GPU 时间，不据此更改 QueueWaitIdle 或释放 fence 语义，不计修复。
 
 - 清场：退出游戏，仅删除本游戏的 `PANVK_MT6897_QUEUE_TIMING`，保留 `PULSE_LATENCY_MSEC=45`；恢复 `PanVK-8300-ZinkFix`、DXVK `1.10.3-async`、VKD3D `3.0.1`，重开设置回读图形和环境变量后返回详情页，boot ID 未变。两个同名探针驱动的元数据与 SO 一致，未能区分记录和关联，故未盲删。
 
