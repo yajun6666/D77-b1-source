@@ -1,0 +1,48 @@
+Purpose: Restore the force memory-access mode for compiler-generated TLS spills and refills.
+Source/Reference: Upstream Mesa 33e6787644a05af64415690e9ed466f1aab51d5a ("pan/bi: Restore VA_MEMORY_ACCESS_FORCE for spills and refills", MR !44971).
+Mesa base: 5a07217f034b3e50d8c7c7794f97a2df1742613b.
+Scope: d8000-universal, after 006. No game or SoC detection and no WSI changes.
+
+diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
+index 9987f20..234f726 100644
+--- a/src/panfrost/compiler/bifrost/bi_ra.c
++++ b/src/panfrost/compiler/bifrost/bi_ra.c
+@@ -1249,26 +1249,31 @@ bi_tls_ptr(bool hi)
+ bi_instr *
+ bi_load_tl(bi_builder *b, unsigned bits, bi_index dst, unsigned offset)
+ {
++   bi_instr *I;
+    if (b->shader->arch >= 9) {
+       assert(offset < 0x8000);  /* valhall has 16 bit signed offset */
+-      return bi_load_to(b, bits, dst, bi_tls_ptr(false), bi_tls_ptr(true),
+-                        BI_SEG_TL, offset);
++      I = bi_load_to(b, bits, dst, bi_tls_ptr(false), bi_tls_ptr(true),
++                     BI_SEG_TL, offset);
+    } else {
+-      return bi_load_to(b, bits, dst, bi_imm_u32(offset), bi_zero(), BI_SEG_TL,
+-                        0);
++      I = bi_load_to(b, bits, dst, bi_imm_u32(offset), bi_zero(), BI_SEG_TL, 0);
+    }
++   I->mem_access = VA_MEMORY_ACCESS_FORCE;
++
++   return I;
+ }
+ 
+ void
+ bi_store_tl(bi_builder *b, unsigned bits, bi_index src, unsigned offset)
+ {
++   bi_instr *I;
+    if (b->shader->arch >= 9) {
+       assert(offset < 0x8000);  /* valhall has 16 bit signed offset */
+-      bi_store(b, bits, src, bi_tls_ptr(false), bi_tls_ptr(true), BI_SEG_TL,
+-               offset);
++      I = bi_store(b, bits, src, bi_tls_ptr(false), bi_tls_ptr(true), BI_SEG_TL,
++                   offset);
+    } else {
+-      bi_store(b, bits, src, bi_imm_u32(offset), bi_zero(), BI_SEG_TL, 0);
++      I = bi_store(b, bits, src, bi_imm_u32(offset), bi_zero(), BI_SEG_TL, 0);
+    }
++   I->mem_access = VA_MEMORY_ACCESS_FORCE;
+ }
+ 
+ static void

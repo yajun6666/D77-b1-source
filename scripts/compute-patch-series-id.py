@@ -65,6 +65,11 @@ def main():
             if (rel == "patches/mt6897/004-queue-idle-presubmit-oom-cleanup.patch"
                     and args.profile != "g615-mt6897-8300-csf"):
                 continue
+            # The TLS compiler backport is selected only by d8000-universal.
+            # Do not change other builds' artifact IDs for an unselected patch.
+            if (rel == "patches/d8000/007-mt6899-v12-spill-refill-force.patch"
+                    and args.profile != "d8000-universal"):
+                continue
             if p.suffix == ".patch" or "/files/" in rel:
                 patch_files.append((rel, p))
 
