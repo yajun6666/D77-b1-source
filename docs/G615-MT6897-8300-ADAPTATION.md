@@ -123,6 +123,7 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 
 - 仍用 199 补丁无插桩 PanVK、720p 直出和同一 DXVK/VKD3D 配置，临时移除 `-dx11` 并只添加 DLL/进程日志。本体 `Atlas-Win64-Shipping.exe`（Wine PID `00f8`）实际从 `C:\windows\system32` 加载 native `dxgi.dll`、`d3d12.dll`、`d3d12core.dll`；不是外层启动器的模块。该次新写入的 `Atlas-Win64-Shipping_dxgi.log` 复现 `CreateSwapChainForHwnd: Unsupported device type`，但没有实现版本头。约 87.6 秒后 GameHub 记录 `RuntimeFailed`，没有首帧和帧采样。
 - `native` 只表示 Wine 模块类型，不能确认实际二进制的厂商、版本或与 VKD3D 的接口兼容性。该报错也不能单独识别版本。`dxvk-async-1.10.3.tzst` 的 SHA-256 是组件归档哈希，不能替代前缀中 DLL 的文件哈希。旧 IID `53cb4ff0-…` 与 DXVK 1.10.3 的 `IWineDXGISwapChainFactory` 对应；[VKD3D-Proton 3.0.1 文档](https://github.com/HansKristian-Work/vkd3d-proton/blob/v3.0.1/README.md#L139-L143) 说明共享 DXGI 依赖 DXVK 2.1 或以上。已找到可校核的本地 x64 3.2.1-async 对照件，但仅有 Windows x64 / D3D11 的测试记录，无本容器的 D3D12 交换链证据。下一步先核对实际 DLL 字节，再在可回滚对照中保持 PanVK 与 VKD3D 不变，并确认候选的 ABI、Vulkan 要求与旧 D3D11 组件接口；本轮没有替换 DLL 或更改驱动源码。原 CPUWait、DXVK、VKD3D、`-dx11` 已回读确认，移除了临时 `WINEDEBUG`。本机证据在 `little-nightmares-ee-dx12-20261221`。
+- 复核区分 10:04 首轮与 13:03 模块补抓轮：首轮原始 logcat 中的 `1280×720` 五图像交换链属于 YServer，不是 Atlas；补抓轮才有本体 DLL 的 Wine 加载路径与基址。两轮都没有留存与当次 Atlas 进程绑定的三 DLL SHA-256，也没有可归属给 Atlas 的 Vulkan surface／交换链调用与返回值。不能用组件归档哈希或下节独立探针的默认 DXGI 哈希补齐；也不能因没有记录就判定 Atlas 未调用 Vulkan WSI。现阶段保留 DXGI／VKD3D 接口兼容性为优先排查项，不将本体故障归因给 MT6897 或共享 WSI。此复核未重启游戏或更改运行配置。
 
 ### 《小小梦魇：增强版》DX12 独立交换链探针对照（12 月 21 日）
 
@@ -177,6 +178,12 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 - 游戏主进程早期有 `csf_publish_return` 和 `csf_cpu_observe`；按同一设备 wall-clock 取战斗采样边界（`13:36:56.307`～`13:37:24.401`），窗口内只留下 9 条 `queue_idle`（36.87～50.82 ms，中位 41.39 ms）和 9 条 `android_release_total`（33.60～61.93 ms，中位 39.76 ms），所有采样返回成功。按同 PID、队列及调用区间匹配，未得到任何唯一嵌套配对；两组时长不能加总，也不能推断每帧都在等或判断是否为同一次调用。窗口内无 CSF 发布/观察样本。复核 `probe-timing-session.txt`，按 PID、TID、队列和 `mono_ns - submit_ns` 去重，384 条发布记录对应 128 次提交（每次三个子队列），已达到该探针每进程的提交采样上限；最后一条在 `13:34:12.957`，比战斗窗口开始早 163.350 秒。不能用战斗窗口的空样本排除 CSF 等待，也未覆盖共享 X11 WSI 线程等待。后续应将有界提交采样窗口对齐到战斗阶段，并为 release 与其实际内层等待赋同一调用 ID，而不是用两组独立抽样推断因果。该探针不是 GPU 时间，不据此更改 QueueWaitIdle 或释放 fence 语义，不计修复。
 
 - 清场：退出游戏，仅删除本游戏的 `PANVK_MT6897_QUEUE_TIMING`，保留 `PULSE_LATENCY_MSEC=45`；恢复 `PanVK-8300-ZinkFix`、DXVK `1.10.3-async`、VKD3D `3.0.1`，重开设置回读图形和环境变量后返回详情页，boot ID 未变。两个同名探针驱动的元数据与 SO 一致，未能区分记录和关联，故未盲删。
+
+### 《暗黑地牢 2》战斗计时窗口 V2：未确认导入（12 月 21 日）
+
+- 基于 199 补丁无插桩对照制作本地诊断构建。仅在显式编译启用、MT6897 平台与有效窗口参数同时满足时记录，窗口为 120 秒；未改动等待、围栏或共享 WSI 路径。Android AArch64/API 29 kbase 构建和静态 ICD 校验通过，窗口分析器 13 项合成测试通过。它仅用于量测主机侧发布、观察及等待，不是 GPU 计时。
+- 手机端 ZIP 解包校验通过，并核对 ZIP 和包内 SO 的 SHA-256。重试时系统文件选择器显示已选中该 ZIP 并返回 GameHub；重开本地驱动列表、逐屏滚动至末尾，仍未看到唯一显示名 `PanVK-8300-DD2-WindowV2-65bded86`，日志没有给出明确原因。**未确认导入，未启动游戏，没有 V2 实测数据。** 不能由此判断 ICD 加载成败或解释帧率差距。
+- 清理仅本次上传且哈希匹配的 ZIP 和本轮 UI 临时文件；未删除现存驱动条目。回读原 ZinkFix、DXVK `1.10.3-async`、VKD3D `3.0.1` 与原环境变量（含 `PULSE_LATENCY_MSEC=45`），boot ID 未变。探针和原始证据仅保留在本机 `dd2-queue-timing-window-20261221`。本次不合入源码或诊断产物，严格实景仍为 **3/20**。
 
 ### 《刺客信条：叛变》199 补丁无插桩对照（12 月 21 日）
 
