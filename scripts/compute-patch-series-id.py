@@ -59,11 +59,13 @@ def main():
             rel = p.relative_to(root).as_posix()
             if p.name.startswith(".") or p.name.lower().startswith("readme"):
                 continue
-            # 004 is only applied by the standalone MT6897 profile.
-            # Keep the historical hash inputs (including MT6897 000-003)
-            # for other profiles so their existing artifact IDs stay valid.
-            if (rel == "patches/mt6897/004-queue-idle-presubmit-oom-cleanup.patch"
-                    and args.profile != "g615-mt6897-8300-csf"):
+            # These patches are selected only by the standalone MT6897 build.
+            # Preserve historical hash inputs (including MT6897 000-003) for
+            # the other profiles so their existing artifact IDs stay valid.
+            if (rel in {
+                "patches/mt6897/004-queue-idle-presubmit-oom-cleanup.patch",
+                "patches/mt6897/005-valhall-tls-spill-refill-force.patch",
+            } and args.profile != "g615-mt6897-8300-csf"):
                 continue
             # The TLS compiler backport is selected only by d8000-universal.
             # Do not change other builds' artifact IDs for an unselected patch.

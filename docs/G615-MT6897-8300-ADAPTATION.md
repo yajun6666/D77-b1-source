@@ -247,6 +247,10 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 
 6. 补丁应用规则不变；`patchSeriesId` 也只在 `g615-mt6897-8300-csf` 纳入 004。其他 profile 保留历史哈希输入（含早已计入的 MT6897 000–003）。按 Git 文件原始字节逐一对比合入前后的 8 个 profile，只有 8300 的 ID 变化。004 修改的是 8300 专用构建内的 Vulkan 运行时代码；不要跨芯片安装该构建，也不要在 profile 之间复用已打补丁的 Mesa 源码树。
 
+7. 补丁 005 仅进 8300 独立 profile：回移 Mesa `33e6787644a05af64415690e9ed466f1aab51d5a`（MR !44971），在 `bi_ra.c` 为寄存器分配生成的 TLS spill/refill 恢复 `VA_MEMORY_ACCESS_FORCE`。不改 WSI、等待、游戏识别或设备检测；不改通用版已有的 `007-mt6899-v12-spill-refill-force.patch`。最终补丁在锁定 Mesa 上分别完整重放：8300 200 个、D8000 通用版 247 个；其他 7 个 profile 的选补丁日志和 `patchSeriesId` 逐字节不变。
+
+8. 005 验证：本机用 Valhall v11（`0xb8030000`、variant 4）编译同一组三个探针。无 spill 时二进制完全一致；强制压力（33/33 条 spill/refill，TLS 144 B）和自然压力（41/41 条，TLS 176 B）下，逐指令比较仅 TLS 读写的访问模式位 24–25 从 NONE 变为 FORCE，其他指令和统计不变。探针未执行 GPU 指令。sync、MSRTSS、idle OOM 回归均通过；Android arm64（NDK r26d / API 29）release 试编完成，ELF、依赖与 ICD 导出静态校验通过，并核对构建输入与最终补丁重放源码一致。试编未走标准打包流程，产物未部署；没有证据表明 005 修复《歧路旅人 0》的 CSF fatal 或其他具体游戏，仍不复跑已知高风险场景，严格实景仍为 **3/20**。
+
 ### 复现
 
 使用 Linux、NDK r26d、API 29 及仓库的主机生成工具、Android 依赖和 X11 头文件。从补丁库根目录运行，使用全新源码和构建目录。目录名会进入二进制文件中的诊断字符串，比较哈希时保留相同的相对路径。
@@ -276,6 +280,8 @@ python3 scripts/compute-patch-series-id.py --profile "$profile"
 | 8300 已上机 ZinkFix 的 198 补丁系列（历史记录） | `db6379661b743ceb6af694f17dfa80b6b715f6622fea15d71ac55ef28df62167` |
 | 8300 含 004 的 199 补丁系列（Git LF 文件；另有真机诊断包） | `2eb1e6c207b6c9f4da91dd7aacb542de7eb18f7b8469351ebc15c02103550f85` |
 | 8300 含 004 的本地试编 `.so`（不作标准复现哈希） | `073905aa9d392a4008a7995a4579852f8621deb1eb88b65b5013361c034bd332` |
+| 8300 含 005 的 200 补丁系列（Git LF 文件） | `47547e5bf088d7e100e3d06f50e182064e7a6554d8121c925ea25bf331bbe095` |
+| 同一 200 补丁系列的本地 Android 试编 `.so`（未部署、不作标准复现哈希） | `95c969ed0bd4c47885e553d4d1dddc7b4a0eb1962615747b940138351acbc609` |
 | 12 月 21 日 199 补丁无插桩诊断对照 ZIP | `33013e6ebeef8694bd1b0232bd92e890edd13d0113b89674a4fe5902b1b7451b` |
 | 同一诊断对照 ZIP 内的驱动 `.so` | `84e2eefb7b0efe3eaa669a929500a97fe09f8b1207c252eb9c0900f9ecdf54ee` |
 | 12 月 16 日 CPU 等待对照 ZIP | `eed75122f82c8e48998cb48b4944e418aa917492c4c1167cf1d8e7b1a51f9674` |
