@@ -44,7 +44,7 @@
 | 潜水员戴夫 | 待实景 | 加载动画 | 标题与 DLC 提示 | 观察阶段不同，待验证水下场景。 |
 | 歧路旅人 0 | 待实景 | 初始设置 59 FPS | 初始设置 46 FPS | 叠加层不同，待测城镇与战斗。 |
 | 极品飞车 17 | 待实景 | 标题 60 FPS | 标题后出现 EA 提示 | 未登录账号，待验证驾驶。 |
-| 霓虹深渊 | 待实景 | 菜单 60 FPS | 菜单 59–60 FPS | 两边均在酒吧入口，房间与战斗待测。 |
+| 霓虹深渊 | 待实景；已确认 720p，视频设置未见低画质档 | 菜单 60 FPS | 菜单 59–60 FPS | 12 月 21 日用旧 `release fence fix 1` 复核视频设置，未进入房间或战斗，不计实景。 |
 | 杀戮尖塔 2 | 待实景 | 抢先体验提示 59 FPS | 抢先体验提示 60 FPS | HUD 标明 MEGADOT。待测卡牌对战。 |
 | 霓虹深渊 2 | 待实景 | 条款提示 57 FPS | 条款提示 57 FPS | 同一提示页，未选择同意。 |
 | 刺客信条：叛变 | 雪地序章掉设备，未验收 | 开场约 44 FPS | 198 ZinkFix 进雪地后掉设备；199 无插桩对照只到片头 | 对照未进入同一可操作存档，不能判定故障是否仍在。 |
@@ -98,9 +98,9 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 
 | 游戏 | MT6897 复测结果 | 结论与下一步 |
 | --- | --- | --- |
-| 小小梦魇 增强版 | 1280×720 直出，临时清除 `-dx11`，DXVK `1.10.3-async`、VKD3D-Proton `3.0.1`。系统 ICD 在检查 `VK_EXT_vertex_attribute_divisor` 时失败；199 无插桩 PanVK 越过该门槛，但出现 `CreateSwapChainForHwnd: Unsupported device type`，约 88.1 秒 `RuntimeFailed`，0 首帧。 | VKD3D 日志记录 D3D12 队列拒绝旧私有接口 IID，但没有栈把该失败与交换链错误相连，见下节实际加载路径；DLL 版本仍未核实。应先核实 DLL，再用可信、与当前栈兼容的 DXGI 做单变量对照；不能从报错文字判断 DXGI 版本，现无依据改 PanVK。 临时 199 对照驱动和对应手机 ZIP 已在对照结束后清理；回读确认原 CPUWait、DXVK、VKD3D、`-dx11` 和环境项保留。 |
+| 小小梦魇 增强版 | 1280×720 直出，临时清除 `-dx11`，DXVK `1.10.3-async`、VKD3D-Proton `3.0.1`。系统 ICD 在检查 `VK_EXT_vertex_attribute_divisor` 时失败；199 无插桩 PanVK 越过该门槛，但出现 `CreateSwapChainForHwnd: Unsupported device type`，约 88.1 秒 `RuntimeFailed`，0 首帧。 | VKD3D 日志记录 D3D12 队列拒绝旧私有接口 IID，但没有栈把该失败与交换链错误相连，见下节实际加载路径；DLL 版本仍未核实。待取得 Atlas 同轮实际加载路径、模块哈希和该进程的 Vulkan surface／交换链结果后再定位；当前前缀清单不能替代本体取证，现无依据改 PanVK。临时 199 对照驱动和对应手机 ZIP 已在对照结束后清理；回读确认原 CPUWait、DXVK、VKD3D、`-dx11` 和环境项保留。 |
 | 暗黑地牢 2 | 同一「罪状」战斗存档，同为 720p 直出，未施放技能。198 ZinkFix 默认 FL11_1 为 19–21 FPS（6 点），强制并由 HUD 确认 FL11_0 后为 19–20 FPS（7 点）；系统 FL11_0 为 32 FPS（1 点）。以上为同类 GameHub HUD 离散读数，不是均值。 | 拉齐 D3D11 特性级别没有消除采样差距，不能据此确定 PanVK 根因或外推至马车、长时或 199。连续系统 / 199 对照见下节；仍需以同特性级别区分帧率差，再分离主机等待和 GPU 工作。已退出，删除临时 `DXVK_CONFIG_FILE` 和配置文件，核对原设置。 |
-| 刺客信条：叛变 | 198 ZinkFix，720p 直出，8.744 秒首帧、18.786 秒通过启动验证。雪地序章一次摇杆输入后先报 `CSF group 0 tiler heap OOM notification`，后报 `VK_ERROR_DEVICE_LOST` 和 Kbase 子队列超时。 | 未验证游戏内低画质，未通过实景；未知堆占用和分配失败原因，不盲调容量。已恢复原 CPUWait 驱动。199 的片头对照未达到触发场景，结果见下文；004 不是此 GPU tiler heap OOM 的修复。 |
+| 刺客信条：叛变 | 198 ZinkFix，720p 直出，8.744 秒首帧、18.786 秒通过启动验证。雪地序章一次摇杆输入后先报 `CSF group 0 tiler heap OOM notification`，随后 fence 返回 `VK_ERROR_DEVICE_LOST`，最后由 Mesa 用户态报告子队列超时。 | 未验证游戏内低画质，未通过实景；未知堆占用和分配失败原因，不盲调容量。已恢复原 CPUWait 驱动。199 的片头对照未达到触发场景，结果见下文；004 不是此 GPU tiler heap OOM 的修复。 |
 | 逸剑风云决 | 同配置无插桩对照与 V2 探针均复现标题黑白块。V3 对照匹配了直出游戏进程导入的 AHB 与可见 `GameScope direct` 层缓冲；关闭直出后可见层改为 `SurfaceView(BLAST)`，其缓冲 ID 不在该进程探针记录中。V3 两组均未复现黑白块。 | 只证实可见路径变化，未建立与花屏的因果关系，不能把关闭直出当作修复，也不能排除离屏布局或同步。已恢复系统驱动、原直出状态和环境变量，清理临时驱动及其下载 ZIP。 |
 
 保留《泰拉瑞亚》的 Wine Mono 运行环境待验项，以及《古墓丽影》《极品飞车 18》的整机重启风险暂停项，不用现行包复跑重启场景。《土豆兄弟》保留第 3 波操控证据，不把视觉选项当作低画质预设。原始证据分别留在本机 `little-nightmares-ee-dx12-20261221`、`darkest-system-panvk-ab-20261221`、`rogue-zinkfix-20261221`、`wandering-sword-wsi-ab-20261221` 和 `wsi-path-probe-v3-20261221`。
@@ -110,7 +110,7 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 - 计划按 PanVK（A1）→ 系统驱动（B）→ 同一 PanVK（A2）顺序对照，只跑了 A1。Redmi K70E（`duchamp/mt6897`）用表中 199 补丁无插桩包，启动配置和本体进程映射均核对到该 ZIP 的安装路径；同时核对该路径下 `.so` 的哈希。本体加载 `d3d11.dll` 和 `dxgi.dll`。启动记录为 1280×720、`mode=Direct`、`directPresentation=true`，Proton `11.0-arm64x-7-12.16.1`、FEX `20260913`、DXVK `1.10.3-async`、VKD3D-Proton `3.0.1`；进程中的 `WINEDLLOVERRIDES` 为 `xinput1_3=b`。
 - GameScope 报转换 `44 -> 37 (1280x720)`，GameHub 在启动后 23.593 秒记录 `first_present`，但这不能证明本体交换链已经显示游戏画面。共采 15 帧：前 8 帧为启动画面，29.078–49.062 秒的后 7 帧只见黑底、HUD 和触控层；均未到达可识别的标题菜单。**本次启动黑屏和历史标题黑白块分开登记。**
 - 同一游戏 PID 内，14:58:56.320 和 .380 分别记录 draw arena 64 MiB 和 tessellation arena 96 MiB committed；14:58:56.390 另一线程记录 `CSF group 0 CSI 0 fatal error: status 0x00000041 (exception 0x41)`、`sideband 0`。随后 DXVK 在 14:58:57.305（围栏同步）和 .317（命令提交）报 `VK_ERROR_DEVICE_LOST`，新写入的本体 D3D11 日志也有掉设备证据。按保护规则停止，未跑 B、A2；内核日志无读取权限，没有故障指令位置或与之对应的提交序号、子队列映射。
-- `csf-v11/205` 的 `committed` 日志来自 CPU 侧 arena 分配和初始化，不证明相应 draw 已提交或执行。`096` 和 `120` 的历史故障虽有同类异常码，但本次未定位到其触发路径。现有证据不足以归因给 tessellation、tiler heap OOM 或 WSI；不改共享源码、默认特性或堆容量。下一步优先用仓库已有离屏 tessellation 探针建立基线；如能复现，再用有界 GPU 侧进度标记把提交序号、group/CSI 和生产者/消费者进度对齐。全量 `PANVK_DEBUG=trace` 会同步化提交，不能把开 trace 后不复现当作反证。标题坏帧仍需单独对齐同一坏帧的生产者与实际可见 AHB。
+- `csf-v11/205` 的 `committed` 日志来自 CPU 侧 arena 分配和初始化，不证明相应 draw 已提交或执行。`096` 和 `120` 的历史故障虽有同类异常码，但本次未定位到其触发路径。现有证据不足以归因给 tessellation、tiler heap OOM 或 WSI；不改共享源码、默认特性或堆容量。下节的四控制点离屏基线已通过，并未复现故障。要定位本体故障，仍缺故障提交序号与 group/CSI 的映射，以及能独立验证的最小着色器与提交序列。全量 `PANVK_DEBUG=trace` 会同步化提交，不能把开 trace 后不复现当作反证。标题坏帧仍需单独对齐同一坏帧的生产者与实际可见 AHB。
 - 通过 GameHub 正常退出并确认本体 PID 清空，回读系统驱动、原 DXVK/VKD3D 和 `WINEDLLOVERRIDES=xinput1_3=b`。本轮未切换直出；清场后未从 UI 回读该开关。只删除本轮的 `PanVK-8300-WSI-control-161dcf7` 导入项及哈希匹配的下载 ZIP，回查导入目录和 ZIP 均不存在、boot ID 未变。原始日志和截图保留在本机 `wandering-sword-199-mali-aba-20261221/a1`，不入库。没有新增严格实景通过项。
 
 ### 《逸剑风云决》199 补丁对照：四控制点离屏基线（12 月 21 日）
@@ -122,8 +122,10 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 ### 《小小梦魇：增强版》DXGI 模块复核（12 月 21 日）
 
 - 仍用 199 补丁无插桩 PanVK、720p 直出和同一 DXVK/VKD3D 配置，临时移除 `-dx11` 并只添加 DLL/进程日志。本体 `Atlas-Win64-Shipping.exe`（Wine PID `00f8`）实际从 `C:\windows\system32` 加载 native `dxgi.dll`、`d3d12.dll`、`d3d12core.dll`；不是外层启动器的模块。该次新写入的 `Atlas-Win64-Shipping_dxgi.log` 复现 `CreateSwapChainForHwnd: Unsupported device type`，但没有实现版本头。约 87.6 秒后 GameHub 记录 `RuntimeFailed`，没有首帧和帧采样。
-- `native` 只表示 Wine 模块类型，不能确认实际二进制的厂商、版本或与 VKD3D 的接口兼容性。该报错也不能单独识别版本。`dxvk-async-1.10.3.tzst` 的 SHA-256 是组件归档哈希，不能替代前缀中 DLL 的文件哈希。旧 IID `53cb4ff0-…` 与 DXVK 1.10.3 的 `IWineDXGISwapChainFactory` 对应；[VKD3D-Proton 3.0.1 文档](https://github.com/HansKristian-Work/vkd3d-proton/blob/v3.0.1/README.md#L139-L143) 说明共享 DXGI 依赖 DXVK 2.1 或以上。已找到可校核的本地 x64 3.2.1-async 对照件，但仅有 Windows x64 / D3D11 的测试记录，无本容器的 D3D12 交换链证据。下一步先核对实际 DLL 字节，再在可回滚对照中保持 PanVK 与 VKD3D 不变，并确认候选的 ABI、Vulkan 要求与旧 D3D11 组件接口；本轮没有替换 DLL 或更改驱动源码。原 CPUWait、DXVK、VKD3D、`-dx11` 已回读确认，移除了临时 `WINEDEBUG`。本机证据在 `little-nightmares-ee-dx12-20261221`。
+- `native` 只表示 Wine 模块类型，不能确认实际二进制的厂商、版本或与 VKD3D 的接口兼容性。该报错也不能单独识别版本。`dxvk-async-1.10.3.tzst` 的 SHA-256 是组件归档哈希，不能替代前缀中 DLL 的文件哈希。旧 IID `53cb4ff0-…` 与 DXVK 1.10.3 的 `IWineDXGISwapChainFactory` 对应；[VKD3D-Proton 3.0.1 文档](https://github.com/HansKristian-Work/vkd3d-proton/blob/v3.0.1/README.md#L139-L143) 说明共享 DXGI 依赖 DXVK 2.1 或以上。已找到可校核的本地 x64 3.2.1-async 对照件，但仅有 Windows x64 / D3D11 的测试记录，无本容器的 D3D12 交换链证据。缺少 Atlas 同轮实际加载路径与对应模块哈希的关联，以及可归属给该进程的 Vulkan surface／交换链调用和返回值。在找到可回滚的同轮采集方式前保留该项阻塞，不替换本体 DLL。
 - 复核区分 10:04 首轮与 13:03 模块补抓轮：首轮原始 logcat 中的 `1280×720` 五图像交换链属于 YServer，不是 Atlas；补抓轮才有本体 DLL 的 Wine 加载路径与基址。两轮都没有留存与当次 Atlas 进程绑定的三 DLL SHA-256，也没有可归属给 Atlas 的 Vulkan surface／交换链调用与返回值。不能用组件归档哈希或下节独立探针的默认 DXGI 哈希补齐；也不能因没有记录就判定 Atlas 未调用 Vulkan WSI。现阶段保留 DXGI／VKD3D 接口兼容性为优先排查项，不将本体故障归因给 MT6897 或共享 WSI。此复核未重启游戏或更改运行配置。
+
+- **15:29 当前前缀清单（不是 Atlas 加载清单）。** 从该游戏的「容器 → 运行程序」启动只读 x64 清单工具，GameHub 日志确认与 13:03 本体同为容器 `10561`，本轮启动的是探针，不是游戏。工具读取 `C:\windows\system32` 下三份文件后正常退出：`dxgi.dll`（`70da39962f98e686d8caaeee3b160a32d51d0efc7b2ad21ac2ad195a3462f189`）、`d3d12.dll`（`aed51497c0efa76c9ffc30386ff0957197824cd4734ce64b4e962d3551fba43c`）、`d3d12core.dll`（`68b8bc7b32f9b1b1b0526e9e2e769731dd8da9af0f2b40f76012385b9d5721df`）。三份 SHA-256 均与下节 A 组独立交换链探针的已加载模块一致。这验证了当前前缀与 A 组的文件内容一致，但不能追补 13:03 Atlas 的模块哈希，也没有采集 Atlas 的 Vulkan 调用。未替换 DLL、未启动本体；手机专用目录中的 EXE 和报告均校验哈希后清理，原 `-dx11`、CPUWait、DXVK `1.10.3-async`、VKD3D `3.0.1` 已回读，boot ID 未变。报告和当次日志留本机 `little-nightmares-ee-dx12-20261221/prefix-dll-inventory`。
 
 ### 《小小梦魇：增强版》DX12 独立交换链探针对照（12 月 21 日）
 
@@ -179,16 +181,23 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 
 - 清场：退出游戏，仅删除本游戏的 `PANVK_MT6897_QUEUE_TIMING`，保留 `PULSE_LATENCY_MSEC=45`；恢复 `PanVK-8300-ZinkFix`、DXVK `1.10.3-async`、VKD3D `3.0.1`，重开设置回读图形和环境变量后返回详情页，boot ID 未变。两个同名探针驱动的元数据与 SO 一致，未能区分记录和关联，故未盲删。
 
-### 《暗黑地牢 2》战斗计时窗口 V2：未确认导入（12 月 21 日）
+### 《暗黑地牢 2》战斗计时窗口 V2：已在选择器收录，未验证加载（12 月 21 日）
 
 - 基于 199 补丁无插桩对照制作本地诊断构建。仅在显式编译启用、MT6897 平台与有效窗口参数同时满足时记录，窗口为 120 秒；未改动等待、围栏或共享 WSI 路径。Android AArch64/API 29 kbase 构建和静态 ICD 校验通过，窗口分析器 13 项合成测试通过。它仅用于量测主机侧发布、观察及等待，不是 GPU 计时。
-- 手机端 ZIP 解包校验通过，并核对 ZIP 和包内 SO 的 SHA-256。重试时系统文件选择器显示已选中该 ZIP 并返回 GameHub；重开本地驱动列表、逐屏滚动至末尾，仍未看到唯一显示名 `PanVK-8300-DD2-WindowV2-65bded86`，日志没有给出明确原因。**未确认导入，未启动游戏，没有 V2 实测数据。** 不能由此判断 ICD 加载成败或解释帧率差距。
-- 清理仅本次上传且哈希匹配的 ZIP 和本轮 UI 临时文件；未删除现存驱动条目。回读原 ZinkFix、DXVK `1.10.3-async`、VKD3D `3.0.1` 与原环境变量（含 `PULSE_LATENCY_MSEC=45`），boot ID 未变。探针和原始证据仅保留在本机 `dd2-queue-timing-window-20261221`。本次不合入源码或诊断产物，严格实景仍为 **3/20**。
+- 手机端 ZIP 解包校验通过。15:17:32 和 15:21:36 的 GameHub 选择器日志均含 `adrenotools-0a6ce36eafdc0f56792b8290496906dd69c34c9aaa33293ea99f5c7e116cdb68`，与诊断 ZIP 的 SHA-256 一致。早先从 ZinkFix 往列表底部查找时漏过了上方条目；从 ZinkFix 往列表顶部回查，截图与 UI 树均确认唯一显示名 `PanVK-8300-DD2-WindowV2-65bded86` 可见。**未选用 V2、未启动游戏、未验证实际加载。**
+- 复测仍需不接触用户存档的隔离战斗场景。取得场景后，以设备 uptime 秒数设置 `PANVK_MT6897_QUEUE_TIMING_AT`，使 120 秒窗口与战斗采样对齐，并用游戏主进程的加载信息核对 ICD；已收录不能替代这两项。没有 V2 战斗数据，不据此更改同步逻辑。
+- 仅清理本次上传且哈希匹配的 ZIP 和 UI 临时文件，未重导或删除现存驱动。先前已回读原环境（含 `PULSE_LATENCY_MSEC=45`）；关闭选择器后确认仍为 ZinkFix、DXVK `1.10.3-async`、VKD3D `3.0.1`，随后返回详情，boot ID 未变。探针及 `verify-08-V2-visible` 截图、UI 树留在本机 `dd2-queue-timing-window-20261221`。本次不合入源码或诊断产物，严格实景仍为 **3/20**。
+
+### 《霓虹深渊》视频设置复核（12 月 21 日）
+
+- 本轮启动日志确认 `NeonAbyss.exe`，使用旧 `release fence fix 1`（驱动 ID `adrenotools-21c90916a72dcfabca0eb6e47bdfe423e0a0497b7070d454eddd7554bb52b687`），不是 199 补丁对照；HUD 确认 DXVK `1.10.3-async`、D3D11 FL11_1。游戏内视频页为 1280×720，只列分辨率、全屏、垂直同步，未见低画质档。
+- 未修改设置、未进入存档、未测房间或战斗，正常退出回详情，boot ID 未变。若能隔离存档，可另做 720p 实景检查；本版本没有核实低画质档，不计入严格实景。启动日志和视频页截图留在本机 `neon-abyss-followup-20261221`。
 
 ### 《刺客信条：叛变》199 补丁无插桩对照（12 月 21 日）
 
 - 保持 `ACC.exe`、720p 直出、`proton11.0-arm64x-7-12.16.1`、DXVK `1.10.3-async` 和 VKD3D `3.0.1`。启动日志匹配下表 199 无插桩 ZIP 的加载目录，8.893 秒首帧、19.947 秒通过启动验证。
 - 按键后进入片头（包括雪原海岸过场），最终回到 `Press any key`。未到达历史雪地树林 `kill the Assassin`（约 77 m）的可操作场景，没有执行此前触发故障的 2200 ms 摇杆动作。片头至退出的观测日志未见 tiler heap OOM、队列超时、GPU reset 或 `VK_ERROR_DEVICE_LOST`，但这不是同场景复现，也不计实景通过。
+- 198 雪地日志的顺序是 `10:25:06.064` tiler heap OOM 通知、`10:25:06.934` fence 同步掉设备、`10:25:15.914` Mesa 用户态报告 `timeout on subqueue 0`。驱动读取队列组错误通知时锁存 `csf_error`，队列状态检查可据此报告掉设备，无需等到子队列 watchdog 超时；现有日志不能判定首次掉设备走的具体返回分支。
 - Kbase 的 CSF OOM 通知没有当时的堆用量或内核分配失败分支；日志中的 4 个初始、最多 400 个 1024 KiB chunk 是配置，不是故障现场用量。下一步先确认能访问原存档并复现，才能决定是否需采集内核堆分配证据。本轮未改驱动堆容量、回收或同步逻辑。试验后已恢复该游戏的 CPUWait、DXVK、VKD3D，删除经同名弹窗确认的临时 199 对照驱动和与原包哈希一致的手机 ZIP；本地列表复查保留 ZinkFix、MemProbe、SyncFix 和 CPUWait。证据留本机 `rogue-199-control-20261221`。
 
 **历史存档定位补查（只读）：**通过盖世容器的文件管理界面查看 `C:\users\steamuser\Documents\Assassin's Creed Rogue`，可见 `AssassinRogue.ini`（423 B），未找到可确认属于该雪地场景的存档。`AppData` 和 `Program Files` 只查看顶层，不能据此断言容器中没有存档。未运行序章、未创建或覆盖存档，已返回本体详情；原场景的隔离副本及同场景对照仍缺失。现场 `CSF group 0` 也不是 Vulkan `subqueue 0` 的证据，补丁 004 的主机分配失败清理不适用于这项 tiler heap OOM。待取得可安全复用的同场景存档后再对照，证据目录 `rogue-old-save-20261221`。
