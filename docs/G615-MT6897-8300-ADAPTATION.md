@@ -105,6 +105,14 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 
 保留《泰拉瑞亚》的 Wine Mono 运行环境待验项，以及《古墓丽影》《极品飞车 18》的整机重启风险暂停项，不用现行包复跑重启场景。《土豆兄弟》保留第 3 波操控证据，不把视觉选项当作低画质预设。原始证据分别留在本机 `little-nightmares-ee-dx12-20261221`、`darkest-system-panvk-ab-20261221`、`rogue-zinkfix-20261221`、`wandering-sword-wsi-ab-20261221` 和 `wsi-path-probe-v3-20261221`。
 
+### 《逸剑风云决》199 补丁对照：到达标题前掉设备（12 月 21 日）
+
+- 计划按 PanVK（A1）→ 系统驱动（B）→ 同一 PanVK（A2）顺序对照，只跑了 A1。Redmi K70E（`duchamp/mt6897`）用表中 199 补丁无插桩包，启动配置和本体进程映射均核对到该 ZIP 的安装路径；同时核对该路径下 `.so` 的哈希。本体加载 `d3d11.dll` 和 `dxgi.dll`。启动记录为 1280×720、`mode=Direct`、`directPresentation=true`，Proton `11.0-arm64x-7-12.16.1`、FEX `20260913`、DXVK `1.10.3-async`、VKD3D-Proton `3.0.1`；进程中的 `WINEDLLOVERRIDES` 为 `xinput1_3=b`。
+- GameScope 报转换 `44 -> 37 (1280x720)`，GameHub 在启动后 23.593 秒记录 `first_present`，但这不能证明本体交换链已经显示游戏画面。29.078–49.062 秒的 15 帧里只见黑底、HUD 和触控层，未到达可识别的标题菜单。**本次启动黑屏和历史标题黑白块分开登记。**
+- 同一游戏 PID 内，14:58:56.320 和 .380 分别记录 draw arena 64 MiB 和 tessellation arena 96 MiB committed；14:58:56.390 另一线程记录 `CSF group 0 CSI 0 fatal error: status 0x00000041 (exception 0x41)`、`sideband 0`。随后 DXVK 在 14:58:57.305（围栏同步）和 .317（命令提交）报 `VK_ERROR_DEVICE_LOST`，新写入的本体 D3D11 日志也有掉设备证据。按保护规则停止，未跑 B、A2；内核日志无读取权限，没有故障指令位置或与之对应的提交序号、子队列映射。
+- `csf-v11/205` 的 `committed` 日志来自 CPU 侧 arena 分配和初始化，不证明相应 draw 已提交或执行。`096` 和 `120` 的历史故障虽有同类异常码，但本次未定位到其触发路径。现有证据不足以归因给 tessellation、tiler heap OOM 或 WSI；不改共享源码、默认特性或堆容量。下一步优先用仓库已有离屏 tessellation 探针建立基线；如能复现，再用有界 GPU 侧进度标记把提交序号、group/CSI 和生产者/消费者进度对齐。全量 `PANVK_DEBUG=trace` 会同步化提交，不能把开 trace 后不复现当作反证。标题坏帧仍需单独对齐同一坏帧的生产者与实际可见 AHB。
+- 通过 GameHub 正常退出并确认本体 PID 清空，回读系统驱动、原 DXVK/VKD3D 和 `WINEDLLOVERRIDES=xinput1_3=b`。本轮未切换直出；清场后未从 UI 回读该开关。只删除本轮的 `PanVK-8300-WSI-control-161dcf7` 导入项及哈希匹配的下载 ZIP，回查导入目录和 ZIP 均不存在、boot ID 未变。原始日志和截图保留在本机 `wandering-sword-199-mali-aba-20261221/a1`，不入库。没有新增严格实景通过项。
+
 ### 《小小梦魇：增强版》DXGI 模块复核（12 月 21 日）
 
 - 仍用 199 补丁无插桩 PanVK、720p 直出和同一 DXVK/VKD3D 配置，临时移除 `-dx11` 并只添加 DLL/进程日志。本体 `Atlas-Win64-Shipping.exe`（Wine PID `00f8`）实际从 `C:\windows\system32` 加载 native `dxgi.dll`、`d3d12.dll`、`d3d12core.dll`；不是外层启动器的模块。该次新写入的 `Atlas-Win64-Shipping_dxgi.log` 复现 `CreateSwapChainForHwnd: Unsupported device type`，但没有实现版本头。约 87.6 秒后 GameHub 记录 `RuntimeFailed`，没有首帧和帧采样。
