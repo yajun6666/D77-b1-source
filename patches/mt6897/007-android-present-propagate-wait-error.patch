@@ -1,0 +1,20 @@
+Subject: panvk: propagate Android WSI present idle errors on MT6897
+
+Do not access the Android window or source buffer, or signal present
+completion, if waiting for the device to finish failed. Keep the
+successful path and existing synchronization unchanged.
+
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -273,7 +273,9 @@ panvk_android_swapchain_queue_present(
+       return VK_ERROR_OUT_OF_DATE_KHR;
+ 
+    VK_FROM_HANDLE(vk_device, dev, swapchain->device);
+-   dev->dispatch_table.DeviceWaitIdle(swapchain->device);
++   VkResult result = dev->dispatch_table.DeviceWaitIdle(swapchain->device);
++   if (result != VK_SUCCESS)
++      return result;
+ 
+    if (chain->window && chain->images[image_index].ahb) {
+       ANativeWindow_Buffer win_buf;

@@ -215,6 +215,26 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 - 复测仍需不接触用户存档的隔离战斗场景。取得场景后，以设备 uptime 秒数设置 `PANVK_MT6897_QUEUE_TIMING_AT`，使 120 秒窗口与战斗采样对齐，并用游戏主进程的加载信息核对 ICD；已收录不能替代这两项。没有 V2 战斗数据，不据此更改同步逻辑。
 - 仅清理本次上传且哈希匹配的 ZIP 和 UI 临时文件，未重导或删除现存驱动。先前已回读原环境（含 `PULSE_LATENCY_MSEC=45`）；关闭选择器后确认仍为 ZinkFix、DXVK `1.10.3-async`、VKD3D `3.0.1`，随后返回详情，boot ID 未变。探针及 `verify-08-V2-visible` 截图、UI 树留在本机 `dd2-queue-timing-window-20261221`。本次不合入源码或诊断产物，严格实景仍为 **3/20**。
 
+### 《暗黑地牢 2》V4 序章计时对照（12 月 21 日）
+
+- 用 GameHub 已安装原游戏，在 FL11_1 序章以同一 V4 插桩 ICD 做计时关／开／关对照。图层呈现分别为 30.667、30.818、31.118 次/秒；间隔中位数约 33 ms、P95 约 50 ms。计时打开时，20 个命令提交及 20 个 wait-only 提交均成功。原始数据与清场回读见 `dd2-queue-timing-phases-20261221`；V4 是临时诊断构建，已清场，不纳入发布补丁。
+- 主机侧中位数/P95：命令后端 CPU 0.084/0.256 ms；60 对 CSF 发布返回到 CPU 观察 5.495/15.401 ms；20 次 Android release 内的 `QueueWaitIdle` 23.415/42.814 ms、外层 24.060/42.860 ms。后两组是嵌套计时，不可相加。CSF 时间不是 GPU 执行时间；序章数据也不能外推到待命战斗或证明战斗走同一呈现路径。
+
+### 《暗黑地牢 2》202 补丁无插桩战斗复测（12 月 21 日）
+
+直接使用已安装原游戏，继续同一「罪状」待命战斗，仅观察 Dismas 和同一组敌人，未开新档、复制游戏或存档、施放技能或调整画质。对照均为 1280×720 直出、DXVK `1.10.3-async`、FL11_0。SurfaceFlinger `GameScope direct` 的连续呈现如下：
+
+| ICD（按运行顺序） | 次呈现/秒 | 间隔中位 / P95 |
+| --- | --- | --- |
+| 系统 Mali A | 32.580 | 33.160 / 41.552 ms |
+| PanVK 199 B | 20.017 | 49.782 / 66.520 ms |
+| 系统 Mali A2 | 32.704 | 33.145 / 41.530 ms |
+| PanVK 202（含 007） | 20.291 | 49.757 / 66.536 ms |
+
+- 202 实际加载路径和 HUD 已核对（游戏 PID `5490`）；截图确认同一待命场景，着色器编译提示已消失。26 个帧环快照去重得 507 个新增时间戳，覆盖 24.937 秒。结果是图层呈现节奏，不是游戏 FPS 或 GPU 耗时；缓存和热状态未完全控制，199→202 也不是 007 单变量对照。性能差距复现，根因仍未定位，007 不修复掉帧。
+- GameHub 报 `normalExit=true`，Wine 进程已退出，boot ID 未变。`22:07:09.006–22:13:02.189` 的应用和系统日志筛查未见严重 GPU/CSF 故障；无 `dmesg` 权限。只证明该正常路径未见回归，未证明命中 007 回调，未刻意触发 device loss。已恢复并回读 ZinkFix、DXVK `1.10.3-async`、VKD3D `3.0.1`，保留 `PULSE_LATENCY_MSEC=45`；仅移除临时 `DXVK_CONFIG_FILE`、两个本轮临时驱动条目及相应哈希匹配的下载文件。证据留本机 `dd2-installed-recheck-20261221`。严格实景仍为 **3/20**。
+- 下一步先区分 Android release、Mesa Android swapchain 和 X11 present worker，不凭「直出」推定。分别观测应用 present、实际 post/enqueue、图层呈现；无法关联同一帧时不作逐帧归因，不混算设备的单调时钟、启动时钟及墙钟，也不通过绕过等待来做实验。
+
 ### 《霓虹深渊》序章首房间对照（12 月 21 日）
 
 - 本体 `NeonAbyss.exe` v1.5.3.1，两轮均为 Redmi K70E（MT6897）、1280×720 直出、DXVK `1.10.3-async`，容器 VKD3D `3.0.1` 不参与本场景的 D3D11 渲染。同一 PanVK 运行内查看视频菜单：只有分辨率、全屏、垂直同步，没有低画质档，与先前 ReleaseFenceFix1 复核一致。先前证据在 `neon-abyss-followup-20261221`。
@@ -223,6 +243,12 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 - **结论**：共有黑区本身不能判为 PanVK 故障；PanVK 样本额外缺图，但两轮种子和特性级别不同，不足以归因到驱动。下一步用隔离档固定可复现场景，HUD 核对两轮均为 FL11_0，再在同机位和输入下只换 ICD。未验证弹道、战斗和长时稳定，严格验收仍为 **3/20**，未改驱动代码。
 - **清场**：应用日志记载两轮 `normalExit=true`，两个 PID 均已退出，boot ID 未变。设备 `main/system/crash` 日志 `17:00:00.008–17:21:59.994`（本地时间，排除 adbd 命令回显）按关键字检查未见 CSF/GPU fatal 或 reset、掉设备、tiler OOM 或 subqueue timeout；不代表内核日志完整。已恢复原 ReleaseFenceFix1，退回详情后重进设置核对原 DXVK/VKD3D。测试前曾进入档案 1 酒吧，未主动覆盖或删除，不能排除游戏自动保存；收尾未切回档案 1，未确认新难度或删除档案 2。
 - 本机证据目录 `neon-abyss-scene-20261221`：`42` 视频设置、`51–54` PanVK 房间、`79–82` 系统房间、`92–93` 恢复回读、`94–95` 运行、退出和日志筛检。
+
+### 《霓虹深渊》《只狼》已安装本体复核（12 月 21 日）
+
+- 《霓虹深渊》本轮只到标题，未取得可与历史首房间对齐的场景。历史对照的种子和 D3D 特性级别不同；共有黑区不能归因给 PanVK，PanVK 额外缺失玩家和中央平台仍待同场景复现。证据 `neon-abyss-installed-bar-20261221`。
+- 《只狼》原本体卡在 `FDP_System_Message(401400)`，未进入关卡，对弹窗或关卡渲染暂不作驱动归因。证据 `sekiro-installed-look-20261221`。
+- 后续仅在现有原游戏能进入可比场景时做单变量对照，不复制游戏或存档。两项均不新增严格通过；不针对未定位的症状修改共享驱动路径。
 
 ### 《刺客信条：叛变》199 补丁无插桩对照（12 月 21 日）
 
@@ -273,6 +299,12 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 - Android arm64（NDK r26d / API 29）release 试编通过 ELF、依赖、ICD 导出及 API 级别静态校验。Redmi K70E `duchamp/mt6897` 在 GameHub 空闲详情页，以独立 `adb shell` 进程直接加载已双端核对 SHA-256 的试编 ICD，运行 `tests/sync/sync_test.c` 一次：围栏 signal/wait/reset、二值信号量链、20/20 多次提交、Queue/DeviceWaitIdle、计算回读 `0x12345678` 均成功。该窗口未见 CSF fatal、掉设备、GPU reset 或 tiler heap OOM；boot ID 不变，临时目录已回查清空。该冒烟未直接复现 006 的两条竞态，不覆盖 GameHub、WSI、Wine/DXVK 或游戏存档。
 - 试编及原始证据留本机 `mt6897-sync-state-20261221`，未标准打包，未导入 GameHub。本轮未启动游戏。考虑到 199 补丁系列在《逸剑风云决》标题前的 `0x41` CSF fatal，暂不重跑同配置 A199；应先取得可安全复跑的最小故障输入或对应提交证据。006 不归因为任何具体游戏修复，严格实景仍为 **3/20**。
 
+### 007：Android 交换链 present 等待错误传播（12 月 21 日）
+
+- 只由 `g615-mt6897-8300-csf` 应用。`panvk_android_swapchain_queue_present()` 过去忽略 `DeviceWaitIdle` 的失败并继续 present；现原样返回错误，不访问窗口或 AHardwareBuffer、不拷贝/提交、不更新 `completed_present_id`。成功路径、等待策略、共享 WSI 016 和 Android release 均不变；不承诺错误后能直接重用或重试同一张图像。此修复针对错误路径，不是任何游戏的崩溃或性能根因结论。
+- 锁定 Mesa `5a07217f034b3e50d8c7c7794f97a2df1742613b`。主机用 GCC 11.4 与 Clang 14 对真实补丁后源码注入 `VK_ERROR_DEVICE_LOST` / `VK_ERROR_OUT_OF_HOST_MEMORY`：基线两项均失败，007 后四项全过（另覆盖成功和索引越界）；sync、MSRTSS、idle OOM 两版本双编译器共 12 项通过。
+- 8300 重放从 201 增为 202 个 APPLY，2 个 COPY 不变。其他七套 profile 的补丁选择顺序和 `patchSeriesId` 不变；`g52-v7-jm` 仍在既有 `jm-v7/001` 失败，未声称通过整套重放。Android arm64 / API 29 / NDK r26d 的干净无插桩构建、ELF/ICD 静态验证通过；Build ID `9836973e3954428ad4484bbc5560b05579fb37e6`。真机仅验证《暗黑地牢 2》正常路径，详见前节。补丁 LF SHA-256 为 `b0a1b3796b697b1a69455b970dba0645556139aee6e98e758339129fdd0c4263`。
+
 ### 复现
 
 使用 Linux、NDK r26d、API 29 及仓库的主机生成工具、Android 依赖和 X11 头文件。从补丁库根目录运行，使用全新源码和构建目录。目录名会进入二进制文件中的诊断字符串，比较哈希时保留相同的相对路径。
@@ -291,6 +323,7 @@ sh scripts/apply-patches.sh --profile "$profile" --mesa "$MESA"
 python3 scripts/test-mt6897-sync.py "$MESA"
 python3 scripts/test-mt6897-msrtss.py "$MESA"
 python3 scripts/test-mt6897-idle-oom.py "$MESA"
+python3 scripts/test-mt6897-android-present-idle.py "$MESA"
 sh scripts/build-android.sh --profile "$profile" --ndk "$ANDROID_NDK_ROOT"
 sh scripts/validate-binary.sh --abi android "$DDIR/libvulkan_panfrost.so"
 sha256sum "$DDIR/libvulkan_panfrost.so"
@@ -306,6 +339,8 @@ python3 scripts/compute-patch-series-id.py --profile "$profile"
 | 同一 200 补丁系列的本地 Android 试编 `.so`（未部署、不作标准复现哈希） | `95c969ed0bd4c47885e553d4d1dddc7b4a0eb1962615747b940138351acbc609` |
 | 8300 含 006 的 201 补丁系列（Git LF 文件） | `853523387fef373e148083122fa29a88f1c409a7bdcb0054d80d10a4dc7bf539` |
 | 同一 201 补丁系列的本地 Android 试编 `.so`（仅独立冒烟、不作标准复现哈希） | `aae3187f4a139570b61cc198c92030567f24d8d6584dc6d8824d28b3b1b52bdd` |
+| 8300 含 007 的 202 补丁系列（Git LF 文件） | `65cb31d3366dbecbd43237b6faf601c45b19f37b8deccc154df8a1301aca44aa` |
+| 同一 202 补丁系列的 Android 无插桩 `.so`（本次真机用，不作标准复现哈希） | `48b79603defc6cb39c690f4303a513fd013276e6942b8950e12eab25b48be942` |
 | 12 月 21 日 199 补丁无插桩诊断对照 ZIP | `33013e6ebeef8694bd1b0232bd92e890edd13d0113b89674a4fe5902b1b7451b` |
 | 同一诊断对照 ZIP 内的驱动 `.so` | `84e2eefb7b0efe3eaa669a929500a97fe09f8b1207c252eb9c0900f9ecdf54ee` |
 | 12 月 16 日 CPU 等待对照 ZIP | `eed75122f82c8e48998cb48b4944e418aa917492c4c1167cf1d8e7b1a51f9674` |
