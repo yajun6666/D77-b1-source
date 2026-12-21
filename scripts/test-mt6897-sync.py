@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test an applied Mesa tree's Kbase sync-file ownership on Linux without a GPU."""
+"""Test an applied Mesa tree's Kbase sync-file ownership and pending waits on Linux without a GPU."""
 
 import argparse
 from pathlib import Path
@@ -29,8 +29,35 @@ PREAMBLE = r"""
 #define container_of(p, T, m) ((T*)((char*)(p) - offsetof(T, m)))
 #define vk_errorf(device, result, ...) (result)
 #define MIN2(a, b) ((a) < (b) ? (a) : (b))
-struct vk_device;
-enum vk_sync_wait_flags { VK_SYNC_WAIT_ANY = 1, VK_SYNC_WAIT_PENDING = 2 };
+struct vk_device { int unused; };
+struct panvk_device { struct vk_device vk; struct { void *dev; } kmod; };
+#define to_panvk_device(device) container_of(device, struct panvk_device, vk)
+static unsigned cqs_export_count;
+static int kbase_kmod_csf_export_cqs64_fence(void *dev, const uint64_t *addrs,
+                                            const uint64_t *vals, unsigned count) {
+   cqs_export_count++;
+   return open("/dev/null", O_RDONLY);
+}
+
+/* Run a one-shot interleaving at the next matching unlock on this thread. */
+static _Thread_local mtx_t *unlock_mutex;
+static _Thread_local void (*after_unlock)(void);
+static int test_mtx_unlock(mtx_t *mutex) {
+   int ret = mtx_unlock(mutex);
+   if (mutex == unlock_mutex && after_unlock) {
+      void (*hook)(void) = after_unlock;
+      after_unlock = NULL;
+      hook();
+   }
+   return ret;
+}
+#define mtx_unlock test_mtx_unlock
+
+enum vk_sync_wait_flags {
+   VK_SYNC_WAIT_COMPLETE = 0,
+   VK_SYNC_WAIT_PENDING = 1 << 0,
+   VK_SYNC_WAIT_ANY = 1 << 1,
+};
 struct vk_sync { const struct vk_sync_type *type; };
 struct vk_sync_wait { struct vk_sync *sync; };
 struct vk_sync_type {
@@ -49,7 +76,7 @@ struct u_cnd_monotonic { cnd_t cond; };
 #define u_cnd_monotonic_init(c) cnd_init(&(c)->cond)
 #define u_cnd_monotonic_destroy(c) cnd_destroy(&(c)->cond)
 #define u_cnd_monotonic_broadcast(c) cnd_broadcast(&(c)->cond)
-/* No test waits on an unsubmitted or concurrently waited payload. */
+/* A pending query or imported-fd export must not wait on the condition. */
 #define u_cnd_monotonic_timedwait(c, m, ts) (abort(), thrd_error)
 """
 
@@ -87,7 +114,13 @@ static int wait_thread(void *arg) {
    return kbase_cpu_sync_wait_one(NULL, arg, 0, UINT64_MAX);
 }
 
+static struct kbase_cpu_sync *fail_sync;
+static void complete_with_error(void) {
+   assert(kbase_cpu_sync_wait_one(NULL, fail_sync, 0, 0) == VK_ERROR_DEVICE_LOST);
+}
+
 int main(void) {
+   struct panvk_device device = {0};
    static const struct vk_sync_type type = { .wait_many = kbase_cpu_sync_wait_many };
    struct kbase_cpu_sync a = {.sync.type = &type}, b = {.sync.type = &type};
    int p[2];
@@ -95,6 +128,7 @@ int main(void) {
    int baseline = count_fds();
    assert(kbase_cpu_sync_init(NULL, &a.sync, 0) == VK_SUCCESS);
    assert(kbase_cpu_sync_init(NULL, &b.sync, 0) == VK_SUCCESS);
+   CHECK(kbase_cpu_sync_wait_one(NULL, &a, VK_SYNC_WAIT_PENDING, 0) == VK_TIMEOUT);
 
    int fd = import_fd(&a, p[0]);
    CHECK(kbase_cpu_sync_wait_one(NULL, &a, VK_SYNC_WAIT_PENDING, 0) == VK_SUCCESS);
@@ -126,6 +160,21 @@ int main(void) {
       if (waiting) break;
       thrd_yield();
    }
+   VkResult pending = kbase_cpu_sync_wait_one(NULL, &a, VK_SYNC_WAIT_PENDING, 0);
+   CHECK(pending == VK_SUCCESS);
+   CHECK(kbase_cpu_sync_wait_one(NULL, &a, VK_SYNC_WAIT_COMPLETE, 0) == VK_TIMEOUT);
+   /* A baseline missing the pending fix would block in export. */
+   if (pending == VK_SUCCESS) {
+      int exported = -1;
+      VkResult result = kbase_cpu_sync_export_sync_file(&device.vk, &a.sync, &exported);
+      CHECK(result == VK_SUCCESS && exported >= 0 && exported != fd);
+      CHECK(cqs_export_count == 0);
+      if (exported >= 0) {
+         struct pollfd pfd = {.fd = exported, .events = POLLIN};
+         CHECK(poll(&pfd, 1, 0) == 0); /* It must still be unsignaled. */
+         close(exported);
+      }
+   }
    CHECK(kbase_cpu_sync_signal(NULL, &a.sync, 0) == VK_ERROR_UNKNOWN);
    CHECK(!closed(fd));
    close(blocked[1]); /* POLLHUP is a terminal wait failure. */
@@ -133,6 +182,36 @@ int main(void) {
    CHECK(status == VK_ERROR_DEVICE_LOST && closed(fd));
    CHECK(kbase_cpu_sync_wait_one(NULL, &a, 0, 0) == VK_ERROR_DEVICE_LOST);
    close(blocked[0]);
+
+   /* Completion can fail after the pending check but before export takes the
+    * payload lock. Do not substitute a signaled fence for the failed wait. */
+   int broken[2], exported = -1;
+   assert(pipe(broken) == 0);
+   close(broken[1]);
+   fd = import_fd(&a, broken[0]);
+   fail_sync = &a;
+   unlock_mutex = &a.mutex;
+   after_unlock = complete_with_error;
+   CHECK(kbase_cpu_sync_export_sync_file(&device.vk, &a.sync, &exported) ==
+         VK_ERROR_DEVICE_LOST);
+   CHECK(after_unlock == NULL && a.state == KBASE_CPU_SYNC_FAILED);
+   CHECK(exported == -1 && cqs_export_count == 0);
+   if (exported >= 0)
+      close(exported);
+   CHECK(closed(fd));
+   close(broken[0]);
+
+   /* Already-failed and signaled payloads retain their distinct behavior. */
+   unsigned exports = cqs_export_count;
+   exported = -1;
+   CHECK(kbase_cpu_sync_export_sync_file(&device.vk, &a.sync, &exported) ==
+         VK_ERROR_DEVICE_LOST);
+   CHECK(exported == -1 && cqs_export_count == exports);
+   CHECK(kbase_cpu_sync_signal(NULL, &a.sync, 0) == VK_SUCCESS);
+   CHECK(kbase_cpu_sync_export_sync_file(&device.vk, &a.sync, &exported) == VK_SUCCESS);
+   CHECK(exported >= 0 && cqs_export_count == exports + 1);
+   if (exported >= 0)
+      close(exported);
 
    int dst = import_fd(&b, p[0]);
    int src = import_fd(&a, p[0]);
@@ -180,7 +259,7 @@ def main():
     types = header[header.index("#define PANVK_KBASE_SYNC_TARGET_COUNT"):
                    header.index("void panvk_kbase_sync_set_pending(")]
     impl = source[source.index("enum kbase_cpu_sync_state {"):
-                  source.index("static VkResult\nkbase_cpu_sync_export_sync_file(")]
+                  source.index("static const struct vk_sync_type kbase_cpu_sync_type")]
     with tempfile.TemporaryDirectory() as temp:
         exe = Path(temp) / "test-sync"
         subprocess.run(["cc", "-std=gnu11", "-pthread", "-I", root / "include",

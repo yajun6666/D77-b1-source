@@ -65,6 +65,7 @@ def main():
             if (rel in {
                 "patches/mt6897/004-queue-idle-presubmit-oom-cleanup.patch",
                 "patches/mt6897/005-valhall-tls-spill-refill-force.patch",
+                "patches/mt6897/006-kbase-sync-pending-and-export-status.patch",
             } and args.profile != "g615-mt6897-8300-csf"):
                 continue
             # The TLS compiler backport is selected only by d8000-universal.

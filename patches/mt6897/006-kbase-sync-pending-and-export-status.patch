@@ -1,0 +1,52 @@
+Purpose: Honor pending-only waits while another thread waits for completion, and propagate a concurrent completion failure during sync-file export.
+Mesa base: 5a07217f034b3e50d8c7c7794f97a2df1742613b.
+Scope: g615-mt6897-8300-csf, after 005. No WSI release-wait or workload policy changes.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -803,6 +803,16 @@
+ 
+    mtx_lock(&ks->mutex);
+    while (true) {
++      /* WAITING owns a submitted payload just like PENDING. Only a
++       * completion wait needs to follow the thread running the callback.
++       */
++      if ((wait_flags & VK_SYNC_WAIT_PENDING) &&
++          (ks->state == KBASE_CPU_SYNC_PENDING ||
++           ks->state == KBASE_CPU_SYNC_WAITING)) {
++         mtx_unlock(&ks->mutex);
++         return VK_SUCCESS;
++      }
++
+       switch (ks->state) {
+       case KBASE_CPU_SYNC_SIGNALED:
+          mtx_unlock(&ks->mutex);
+@@ -813,11 +823,6 @@
+          return result;
+       }
+       case KBASE_CPU_SYNC_PENDING: {
+-         if (wait_flags & VK_SYNC_WAIT_PENDING) {
+-            mtx_unlock(&ks->mutex);
+-            return VK_SUCCESS;
+-         }
+-
+          panvk_kbase_sync_wait_func wait = ks->pending_wait;
+          void *data = ks->pending_data;
+          uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT];
+@@ -1049,6 +1054,15 @@
+       return result;
+ 
+    mtx_lock(&ks->mutex);
++   /* A waiter can fail the payload after the pending check. Never export
++    * a signaled fence for that failed payload.
++    */
++   if (ks->state == KBASE_CPU_SYNC_FAILED) {
++      result = ks->result;
++      mtx_unlock(&ks->mutex);
++      return result;
++   }
++
+    if (ks->state == KBASE_CPU_SYNC_PENDING ||
+        ks->state == KBASE_CPU_SYNC_WAITING) {
+       if (ks->pending_wait == kbase_sync_file_wait_func) {

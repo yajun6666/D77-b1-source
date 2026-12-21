@@ -264,7 +264,14 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 | `PanVK-8300-TLS-A199-20261221-GameHub.zip` | `88860d1aa79137b844188b3dd7b59fb64687ae2c3c16ac867a0c701d1eeb33ee` | `9b215a6e14db35b662c3e7cb0304da4b0c984914746ee3f54bbaeb270ed6306f` |
 | `PanVK-8300-TLS-B200-20261221-GameHub.zip` | `3055c661af6818f0294979c88c7a7992ae606ef0127d0fb4ca530e70ea7e0624` | `6d56749ab767e54f3e1b89a746b0c1b3e86e60ce4a15a1d4eeae67c985fe9f21` |
 
-仅供 `g615-mt6897-8300-csf` 使用，文件留本机 `mt6897-tls-ab-20261221`，**未导入 GameHub、未上机、未发布**。设备有正在运行的游戏，未切换驱动。设备可安全使用后，优先核对 A/B 各自实际加载的 ICD，在《逸剑风云决》固定设置和短标题场景下对照；标题截图不算实景验收。一旦出现 CSF/GPU fatal、reset、tiler heap OOM、掉设备或重启，立即停止该对照，不复跑故障配置。现不宣称 005 修复任何具体游戏，严格实景仍为 **3/20**。
+仅供 `g615-mt6897-8300-csf` 使用，文件留本机 `mt6897-tls-ab-20261221`，**未导入 GameHub、未上机、未发布**。设备有正在运行的游戏，未切换驱动。只有排除已知高风险配置或找到可安全复跑的最小场景后，才核对 A/B 各自实际加载的 ICD，并在固定设置下对照；标题截图不算实景验收。一旦出现 CSF/GPU fatal、reset、tiler heap OOM、掉设备或重启，立即停止该对照，不复跑故障配置。现不宣称 005 修复任何具体游戏，严格实景仍为 **3/20**。
+
+### 006：Kbase 同步状态与错误传播（12 月 21 日）
+
+- 仅用于 `g615-mt6897-8300-csf`。在 `panvk_physical_device.c` 中，`VK_SYNC_WAIT_PENDING` 仅要求 payload 已提交，因此持锁看到 `PENDING` 或 `WAITING` 都立即成功；完整等待仍等待实际完成。导出 sync-file 时若 pending 检查后重新加锁看到 `FAILED`，原样返回保存的错误，不生成假信号围栏、不写输出 fd。未改变 RESET、payload 生命周期或 Android release 的 `QueueWaitIdle` 策略。
+- 主机回归在锁定 Mesa 的 200 补丁基线上稳定命中 3 个失败断言；应用 006 后为 **0 failures / fd delta +0**。用真实管道 fd、C11 线程和一次性解锁钩子固定时序；CQS 导出用替身，不把主机结果当作 GPU 上的竞态复现。MSRTSS、idle OOM 回归通过。全量重放 8300 **201** 个、通用版 **247** 个；与 `cd20805` 比较，其他七套 profile 的选补丁序列与 `patchSeriesId` 不变。
+- Android arm64（NDK r26d / API 29）release 试编通过 ELF、依赖、ICD 导出及 API 级别静态校验。Redmi K70E `duchamp/mt6897` 在 GameHub 空闲详情页，以独立 `adb shell` 进程直接加载已双端核对 SHA-256 的试编 ICD，运行 `tests/sync/sync_test.c` 一次：围栏 signal/wait/reset、二值信号量链、20/20 多次提交、Queue/DeviceWaitIdle、计算回读 `0x12345678` 均成功。该窗口未见 CSF fatal、掉设备、GPU reset 或 tiler heap OOM；boot ID 不变，临时目录已回查清空。该冒烟未直接复现 006 的两条竞态，不覆盖 GameHub、WSI、Wine/DXVK 或游戏存档。
+- 试编及原始证据留本机 `mt6897-sync-state-20261221`，未标准打包，未导入 GameHub。本轮未启动游戏。考虑到 199 补丁系列在《逸剑风云决》标题前的 `0x41` CSF fatal，暂不重跑同配置 A199；应先取得可安全复跑的最小故障输入或对应提交证据。006 不归因为任何具体游戏修复，严格实景仍为 **3/20**。
 
 ### 复现
 
@@ -297,6 +304,8 @@ python3 scripts/compute-patch-series-id.py --profile "$profile"
 | 8300 含 004 的本地试编 `.so`（不作标准复现哈希） | `073905aa9d392a4008a7995a4579852f8621deb1eb88b65b5013361c034bd332` |
 | 8300 含 005 的 200 补丁系列（Git LF 文件） | `47547e5bf088d7e100e3d06f50e182064e7a6554d8121c925ea25bf331bbe095` |
 | 同一 200 补丁系列的本地 Android 试编 `.so`（未部署、不作标准复现哈希） | `95c969ed0bd4c47885e553d4d1dddc7b4a0eb1962615747b940138351acbc609` |
+| 8300 含 006 的 201 补丁系列（Git LF 文件） | `853523387fef373e148083122fa29a88f1c409a7bdcb0054d80d10a4dc7bf539` |
+| 同一 201 补丁系列的本地 Android 试编 `.so`（仅独立冒烟、不作标准复现哈希） | `aae3187f4a139570b61cc198c92030567f24d8d6584dc6d8824d28b3b1b52bdd` |
 | 12 月 21 日 199 补丁无插桩诊断对照 ZIP | `33013e6ebeef8694bd1b0232bd92e890edd13d0113b89674a4fe5902b1b7451b` |
 | 同一诊断对照 ZIP 内的驱动 `.so` | `84e2eefb7b0efe3eaa669a929500a97fe09f8b1207c252eb9c0900f9ecdf54ee` |
 | 12 月 16 日 CPU 等待对照 ZIP | `eed75122f82c8e48998cb48b4944e418aa917492c4c1167cf1d8e7b1a51f9674` |
