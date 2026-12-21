@@ -130,6 +130,8 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 
 保留《泰拉瑞亚》的 Wine Mono 运行环境待验项，以及《古墓丽影》《极品飞车 18》的整机重启风险暂停项，不用现行包复跑重启场景。《土豆兄弟》保留第 3 波操控证据，不把视觉选项当作低画质预设。原始证据分别留在本机 `little-nightmares-ee-dx12-20261221`、`darkest-system-panvk-ab-20261221`、`rogue-zinkfix-20261221`、`wandering-sword-wsi-ab-20261221` 和 `wsi-path-probe-v3-20261221`。
 
+**标题坏帧取证边界：** V2 的坏图 `23` 和外观正常的图 `24` 是离散截图；12 条 720p、LINEAR、单 plane 的 AHB 布局事件未关联坏帧的提交或缓冲。V3 直出时，SurfaceFlinger 的 `GameScope direct` 可见缓冲 `87638807674892`（帧 `496`）与游戏进程的 AHB 导入记录吻合；非直出的可见缓冲 `48219597844555` 未命中采集到的游戏进程导入记录。V3 没捕获同类坏帧，且 SurfaceFlinger 状态与截图不是原子采样。下一次需在同一坏帧记录合成实际读取的离屏写入代次、对应合成提交和输出、SurfaceFlinger 层及帧号，并同时取得合成输入与输出的像素证据。仅匹配缓冲 ID 不能判定坏像素起于离屏渲染、最终合成还是呈现交接，不据此加游戏特判。
+
 ### 《逸剑风云决》199 补丁对照：到达标题前掉设备（12 月 21 日）
 
 - 计划按 PanVK（A1）→ 系统驱动（B）→ 同一 PanVK（A2）顺序对照，只跑了 A1。Redmi K70E（`duchamp/mt6897`）用表中 199 补丁无插桩包，启动配置和本体进程映射均核对到该 ZIP 的安装路径；同时核对该路径下 `.so` 的哈希。本体加载 `d3d11.dll` 和 `dxgi.dll`。启动记录为 1280×720、`mode=Direct`、`directPresentation=true`，Proton `11.0-arm64x-7-12.16.1`、FEX `20260913`、DXVK `1.10.3-async`、VKD3D-Proton `3.0.1`；进程中的 `WINEDLLOVERRIDES` 为 `xinput1_3=b`。
@@ -235,6 +237,7 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 
 - `Octopath_Traveler0.exe -dx11`，GameHub 1280×720 直出，ReleaseCPUWait-EXP、DXVK `1.10.3-async`、D3D11 `FL11_1`、Mesa `26.2.99`，VKD3D 配置为 `3.0.1`。首帧 17.716 秒，32.743 秒通过启动验证，均不代表实景验收。设备 ICD SHA-256 `7d6ecedaf96bb363ada8c8c5ffaea6404119f25ace08df186999185058bba3d3` 与本机历史重建一致，但不能唯一绑定 Git 提交或证明执行了 CPU 长等待路径。
 - 同一次开场书本旁白中，PID `10038` 的故障时序为 `16:27:46.583` CSF group 0 fatal `0x72`（sideband `0x0`）→ `16:27:46.859` DXVK fence 等待返回 `VK_ERROR_DEVICE_LOST` → `16:27:50.808` Mesa 报告 subqueue 0 超时（seqno `103782`、target `103788`）→ `16:27:50.816` DXVK 命令提交返回 `VK_ERROR_DEVICE_LOST`。随后自动回详情，游戏进程已不在，boot ID 未变；按故障退出登记，未取得进程退出码。CSF group 和 Mesa subqueue 的编号不能据此对应，日志也不能定位第一条失败命令或证明 TLS、tiler OOM 或 primitive restart 是根因。
+- `0x00000072` 是 Kbase 队列组 fatal 通知中的 `fatal_group.status`，按 `mali_base_csf_kernel.h` 与 `kbase_kmod.c` 的解码，低 8 位是异常类型 `0x72`，高 24 位附加数据为零，独立 `sideband` 为零。它不是这次事件的原始 `CS_FATAL`／`CS_FAULT` 寄存器值；没有同次内核日志和 fatal 前的完整命令流，不从该值判断是否发生 GPU reset 或反推触发指令。
 - 未进城镇或战斗，未测低画质。原中文输入法已恢复，未改原图形组合；不复跑已出现 fatal 的组合。当时未在选择器找到系统驱动，仅在受支持的 UI 可选用系统驱动时，做同一程序、`-dx11`、720p、DXVK/FL11_1 配置的开场对照。本轮不移植 `c0186c3`，也不调整队列或内存分配逻辑。证据目录 `octopath-traveler-0-scene-20261221`，见 `06-runtime.txt`、`26-runtime-exit.txt`、`27-logcat-pid10038.txt`。
 
 ## 补丁范围与验证
@@ -250,6 +253,18 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 7. 补丁 005 仅进 8300 独立 profile：回移 Mesa `33e6787644a05af64415690e9ed466f1aab51d5a`（MR !44971），在 `bi_ra.c` 为寄存器分配生成的 TLS spill/refill 恢复 `VA_MEMORY_ACCESS_FORCE`。不改 WSI、等待、游戏识别或设备检测；不改通用版已有的 `007-mt6899-v12-spill-refill-force.patch`。最终补丁在锁定 Mesa 上分别完整重放：8300 200 个、D8000 通用版 247 个；其他 7 个 profile 的选补丁日志和 `patchSeriesId` 逐字节不变。
 
 8. 005 验证：本机用 Valhall v11（`0xb8030000`、variant 4）编译同一组三个探针。无 spill 时二进制完全一致；强制压力（33/33 条 spill/refill，TLS 144 B）和自然压力（41/41 条，TLS 176 B）下，逐指令比较仅 TLS 读写的访问模式位 24–25 从 NONE 变为 FORCE，其他指令和统计不变。探针未执行 GPU 指令。sync、MSRTSS、idle OOM 回归均通过；Android arm64（NDK r26d / API 29）release 试编完成，ELF、依赖与 ICD 导出静态校验通过，并核对构建输入与最终补丁重放源码一致。试编未走标准打包流程，产物未部署；没有证据表明 005 修复《歧路旅人 0》的 CSF fatal 或其他具体游戏，仍不复跑已知高风险场景，严格实景仍为 **3/20**。
+
+### 005：本地单变量 A/B 构建（12 月 21 日）
+
+- A199 源于 `3a99c3d` 的 199 补丁系列，B200 源于 `f952ab3` 的 200 补丁系列。构建输入逐文件与提交的 Git blob 核对；锁定 Mesa `5a07217f034b3e50d8c7c7794f97a2df1742613b`，用同一 Mesa 源码路径、构建目录及 Android arm64 / NDK r26d / API 29 配置，依次构建 A199、仅应用 005 的 B200、撤回 005 后的 A199-repeat。两个 A 的 strip 后 ICD **逐字节相同**，B 与 A 不同；B 源码与独立重放 200 个补丁的源码树一致（不比较 Git 元数据和 Python 字节码缓存）。三次均通过 Android ICD 静态校验。
+- GameHub 包由仓库的 launcher 打包脚本生成，再区分名称与说明；两个包的 `driverVersion` 和其它元数据相同。复验最终 ZIP、包内 SHA-256 清单与 AArch64 ICD，结果如下。这是本地对照产物的哈希，不是跨环境复现哈希或线上发布包。
+
+| 本地 GameHub 对照 ZIP | ZIP SHA-256 | 包内 ICD SHA-256 |
+| --- | --- | --- |
+| `PanVK-8300-TLS-A199-20261221-GameHub.zip` | `88860d1aa79137b844188b3dd7b59fb64687ae2c3c16ac867a0c701d1eeb33ee` | `9b215a6e14db35b662c3e7cb0304da4b0c984914746ee3f54bbaeb270ed6306f` |
+| `PanVK-8300-TLS-B200-20261221-GameHub.zip` | `3055c661af6818f0294979c88c7a7992ae606ef0127d0fb4ca530e70ea7e0624` | `6d56749ab767e54f3e1b89a746b0c1b3e86e60ce4a15a1d4eeae67c985fe9f21` |
+
+仅供 `g615-mt6897-8300-csf` 使用，文件留本机 `mt6897-tls-ab-20261221`，**未导入 GameHub、未上机、未发布**。设备有正在运行的游戏，未切换驱动。设备可安全使用后，优先核对 A/B 各自实际加载的 ICD，在《逸剑风云决》固定设置和短标题场景下对照；标题截图不算实景验收。一旦出现 CSF/GPU fatal、reset、tiler heap OOM、掉设备或重启，立即停止该对照，不复跑故障配置。现不宣称 005 修复任何具体游戏，严格实景仍为 **3/20**。
 
 ### 复现
 
