@@ -34,7 +34,7 @@
 | 土豆兄弟 | 720p 实景，低画质待证 | 危险 0 第 1 波，GLES2 复测到菜单 | ZinkFix 第 3 波，GameHub 63/65 FPS（2 个点） | 旧包低内存退出；新包 GLES3 已进入战斗并确认操控，启动验证仍近 3 分钟。低画质档位、长局待验。 |
 | 泰拉瑞亚 | 运行环境 | Wine Mono 断言 | 实验包同样报错 | Wine Mono 10.4.1 在 gpath.c:115 断言失败，130 秒无首帧。导入目录附有 .NET/XNA 安装器，但来源未核验，未执行。保留原容器，待可信安装源和隔离容器验证。 |
 | 哈迪斯 2 | 安装来源 | 启动器乱码弹窗 | 暂停执行 | 电脑安全软件拦截启动文件，等待可信安装包。 |
-| 小小梦魇 增强版 | DX12 无首帧 | DX11 到达许可协议页；DX12 在扩展检查退出 | DX11 到达许可协议页；199 无插桩包 DX12 卡在 DXGI 交换链 | 保留 `-dx11`，未代为同意条款，不计实景。已确认主进程加载 native DXGI 和 D3D12，具体 DXGI 版本未确认。 |
+| 小小梦魇 增强版 | DX12 无首帧 | DX11 到达许可协议页；DX12 在扩展检查退出 | DX11 到达许可协议页；199 无插桩包 DX12 本体卡在 DXGI 交换链 | 独立探针用 app-local DXGI 越过交换链错误，但未正常退出；本体不套用该组合。保留 `-dx11`，未代为同意条款，不计实景。 |
 | 暗黑地牢 2 | 720p 低画质短场景通过 | 开场文字 51 FPS，不作实景对照 | ZinkFix 首战 GameHub 14–19 FPS；马车行驶样本 6–7 FPS | 同轮核对游戏内 1280×720／低，首战打完并领取掉落；马车前进和左偏已证，右转待证。仅短场景兼容性通过，不代表流畅。 |
 | 逸剑风云决 | 系统驱动规避；ZinkFix 标题黑白块未修 | 同一开场存档 DXVK HUD 18.0–18.9 FPS（6 个点），角色可控，未见明显缺图 | ZinkFix 同档 GameHub HUD 11–12 FPS（不同轮短测）；标题仍会花屏 | 实际交换链 1280×720；此前游戏视频页仍显示 1920×1080、未找到低预设。帧率来自不同 HUD，不算精确性能对照，本款不计入严格通过。 |
 | 只狼 | 待实景 | 标题约 13–15 FPS | 标题 13 FPS | 黑屏改善。标题帧率偏低，待验证关卡。 |
@@ -109,6 +109,18 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 
 - 仍用 199 补丁无插桩 PanVK、720p 直出和同一 DXVK/VKD3D 配置，临时移除 `-dx11` 并只添加 DLL/进程日志。本体 `Atlas-Win64-Shipping.exe`（Wine PID `00f8`）实际从 `C:\windows\system32` 加载 native `dxgi.dll`、`d3d12.dll`、`d3d12core.dll`；不是外层启动器的模块。该次新写入的 `Atlas-Win64-Shipping_dxgi.log` 复现 `CreateSwapChainForHwnd: Unsupported device type`，但没有实现版本头。约 87.6 秒后 GameHub 记录 `RuntimeFailed`，没有首帧和帧采样。
 - `native` 只表示 Wine 模块类型，不能确认实际二进制的厂商、版本或与 VKD3D 的接口兼容性。该报错也不能单独识别版本。`dxvk-async-1.10.3.tzst` 的 SHA-256 是组件归档哈希，不能替代前缀中 DLL 的文件哈希。旧 IID `53cb4ff0-…` 与 DXVK 1.10.3 的 `IWineDXGISwapChainFactory` 对应；[VKD3D-Proton 3.0.1 文档](https://github.com/HansKristian-Work/vkd3d-proton/blob/v3.0.1/README.md#L139-L143) 说明共享 DXGI 依赖 DXVK 2.1 或以上。已找到可校核的本地 x64 3.2.1-async 对照件，但仅有 Windows x64 / D3D11 的测试记录，无本容器的 D3D12 交换链证据。下一步先核对实际 DLL 字节，再在可回滚对照中保持 PanVK 与 VKD3D 不变，并确认候选的 ABI、Vulkan 要求与旧 D3D11 组件接口；本轮没有替换 DLL 或更改驱动源码。原 CPUWait、DXVK、VKD3D、`-dx11` 已回读确认，移除了临时 `WINEDEBUG`。本机证据在 `little-nightmares-ee-dx12-20261221`。
+
+### 《小小梦魇：增强版》DX12 独立交换链探针对照（12 月 21 日）
+
+在同一独立 GameHub 测试条目运行 x64 D3D12 探针，不是本体 `Atlas-Win64-Shipping.exe`。三轮均 1280×720 直出、199 补丁无插桩 PanVK（下表 ZIP SHA-256）、Proton `proton11.0-arm64x-7-12.16.1`、FEX `20260913`、DXVK 组件 `1.10.3-async` 和 VKD3D-Proton `3.0.1`。三轮实际加载的 `d3d12.dll` 哈希一致；B、C 未到报告 `d3d12core.dll` 哈希的阶段，未核同该文件。D3D12 FL11_0 设备和 DIRECT 队列均创建成功；旧私有 IID 三轮均 `0x80004002`，新 `IDXGIVkSwapChainFactory` 均返回 `0`。
+
+| 对照 | 实际加载及运行结果 |
+| --- | --- |
+| A：默认 DXGI | `C:\windows\system32\dxgi.dll`（SHA-256 `70da39962f98e686d8caaeee3b160a32d51d0efc7b2ad21ac2ad195a3462f189`）。`CreateSwapChainForHwnd` 返回 `0x887a0004` / `Unsupported device type`，无首帧，探针 `result=7`。 |
+| B：仅加入 app-local DXGI | 确认探针加载 EXE 同目录的 x64 DXVK `3.2.1-async` 的 `dxgi.dll`（SHA-256 `6a4651569fb37310da581eb4bd75343043aee20c3a48818ba5847d7660b836a3`）。交换链、`Present`、`Signal`、`SetEventOnCompletion` 返回 `0`，GameHub 捕获一个可见样本；随后 Wine 的 `vkWaitForPresentKHR` thunk 断言，`RuntimeFailed`，未获得 fence 等待结果。 |
+| C：B + `VKD3D_DISABLE_EXTENSIONS=VK_KHR_present_wait` | 同一探针及 app-local DXGI，设置回读确认值，启动记录含变量名。本轮有首帧，fence 等待和 `GetDeviceRemovedReason` 返回 `0`，采样中未见 B 的断言；但约 27 秒人工退出前，探针仍未打印 `result=0`，没有正常收尾证据。 |
+
+A/B 说明更换 DXGI 就能让独立探针越过第一处失败，与 [VKD3D-Proton 3.0.1 的共享 DXGI 要求](https://github.com/HansKristian-Work/vkd3d-proton/blob/v3.0.1/README.md#L139-L143) 相符；未证明本体加载的 DXGI 与 A 同哈希。C 只说明运行推进到 fence 成功，未记录扩展实际启用列表、阻塞线程或 Vulkan 调用返回值，不能认定 Wine 或 PanVK 根因，也不是可发布的本体修复。手机测试条目与已校验归属的 EXE、DLL、报告已移除，游戏库 `21 → 20`，原条目保留，boot ID 未变。本体保持 `-dx11`；无驱动源码改动，不增加实景通过数。原始记录留本机 `little-nightmares-ee-dx12-20261221/swapchain-probe`。
 
 ### 《暗黑地牢 2》同场景连续呈现基线（12 月 21 日）
 
