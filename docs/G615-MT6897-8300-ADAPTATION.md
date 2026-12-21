@@ -122,6 +122,22 @@ DXVK 日志确认读到两个键，但呈现模式仍为 FIFO，因此不宣称�
 
 A/B 说明更换 DXGI 就能让独立探针越过第一处失败，与 [VKD3D-Proton 3.0.1 的共享 DXGI 要求](https://github.com/HansKristian-Work/vkd3d-proton/blob/v3.0.1/README.md#L139-L143) 相符；未证明本体加载的 DXGI 与 A 同哈希。C 只说明运行推进到 fence 成功，未记录扩展实际启用列表、阻塞线程或 Vulkan 调用返回值，不能认定 Wine 或 PanVK 根因，也不是可发布的本体修复。手机测试条目与已校验归属的 EXE、DLL、报告已移除，游戏库 `21 → 20`，原条目保留，boot ID 未变。本体保持 `-dx11`；无驱动源码改动，不增加实景通过数。原始记录留本机 `little-nightmares-ee-dx12-20261221/swapchain-probe`。
 
+#### 收尾探针 v2：B1 → C → B2
+
+在独立条目 `M97Tear3c9206` 再做一次可逆对照，不启动游戏本体。固定 720p 直出、同一 199 补丁无插桩包（ZIP SHA-256 `33013e6ebeef8694bd1b0232bd92e890edd13d0113b89674a4fe5902b1b7451b`）、Proton/FEX 及 DXVK/VKD3D 组件。三轮核对相同 EXE、同路径且同 SHA-256 的 app-local x64 DXVK `3.2.1-async` `dxgi.dll`，以及前缀 `system32` 中的 `d3d12.dll` 和 `d3d12core.dll`。C 设置值和 B2 撤销均经重新打开设置回读，启动记录分别有、无该环境变量。
+
+| 轮次 | 首帧 | 采样结果 |
+| --- | ---: | --- |
+| B1：无该变量 | 7.325 s | 交换链、`Present`、队列 signal、fence 等待和 `GetDeviceRemovedReason` 均成功；报告停在 `close fence event begin`。Wine 在 `loader_thunks.c:7297` 断言 `!status && "vkWaitForPresentKHR"`，GameHub 记录 `RuntimeFailed`。 |
+| C：仅加 `VKD3D_DISABLE_EXTENSIONS=VK_KHR_present_wait` | 4.034 s | 本轮采样未见同一断言。`CloseHandle` 成功，其后数个资源释放成功，`swap3` 释放返回剩余引用 1；报告最后为 `release swap begin`，45 秒采样仍无该调用返回或 `result=0`，随后人工退出。 |
+| B2：撤掉该变量 | 4.119 s | 与 B1 相同的成功调用、末条探针日志、Wine 断言和 `RuntimeFailed`。 |
+
+同一 v2 探针源码在 Windows WARP 上返回 `result=0`、进程退出码 0，但 WARP 不是同 Vulkan 后端的对照。B1/C/B2 证明该配置变化在本次独立探针中可逆地改变了表现，不能排除异步线程报错、不能从报告末行判定 `CloseHandle` 或交换链销毁根因，也未得到 C 正常收尾。`wineserver` 仍在及 WineActivity 前台均不能证明探针 EXE 仍存活。
+
+该构建同时启用 Android 和 X11 WSI；首帧并不能识别实际交换链后端，Wine thunk 的 `status` 也不是 ICD 的 `VkResult`。下一步须在同进程、线程与调用序号下记录实际后端、启用的扩展/特性、交换链及 present ID、超时参数、PE→Unix→ICD 的返回值和停滞线程，优先用同后端裸 Vulkan 探针交叉核对。在此之前不屏蔽整个 profile 的扩展，不改共享 WSI 或芯片判断。该对照不算游戏实景，也不是增强版本体修复。原始记录在 `little-nightmares-ee-dx12-20261221/swapchain-probe/teardown-v2`。
+
+清场：仅移除 `M97Tear3c9206`，游戏库 `21 → 20`，本体条目保留且回读为 `-dx11`、`ReleaseCPUWait-EXP`、DXVK `1.10.3-async`、VKD3D `3.0.1`。通过同名确认框移除临时 `PanVK-8300-WSI-control-161dcf7`，保留其他驱动；仅清理哈希匹配的测试 EXE、DXGI、B2 报告和下载 ZIP，B2 原始报告已归档，boot ID 未变。未改驱动源码，不新增严格实景通过项（仍为 3/20）。
+
 ### 《暗黑地牢 2》同场景连续呈现基线（12 月 21 日）
 
 - Redmi K70E、199 补丁无插桩 PanVK（下表 SHA-256）、1280×720 直出、DXVK `1.10.3-async`、FL11_1。同一「罪状」战斗，Dismas 待命；未施放技能，未修改存档或画质。
@@ -153,6 +169,8 @@ SurfaceFlinger `GameScope direct` 每轮各取 26 次帧环快照，记录持续
 - 保持 `ACC.exe`、720p 直出、`proton11.0-arm64x-7-12.16.1`、DXVK `1.10.3-async` 和 VKD3D `3.0.1`。启动日志匹配下表 199 无插桩 ZIP 的加载目录，8.893 秒首帧、19.947 秒通过启动验证。
 - 按键后进入片头（包括雪原海岸过场），最终回到 `Press any key`。未到达历史雪地树林 `kill the Assassin`（约 77 m）的可操作场景，没有执行此前触发故障的 2200 ms 摇杆动作。片头至退出的观测日志未见 tiler heap OOM、队列超时、GPU reset 或 `VK_ERROR_DEVICE_LOST`，但这不是同场景复现，也不计实景通过。
 - Kbase 的 CSF OOM 通知没有当时的堆用量或内核分配失败分支；日志中的 4 个初始、最多 400 个 1024 KiB chunk 是配置，不是故障现场用量。下一步先确认能访问原存档并复现，才能决定是否需采集内核堆分配证据。本轮未改驱动堆容量、回收或同步逻辑。试验后已恢复该游戏的 CPUWait、DXVK、VKD3D，删除经同名弹窗确认的临时 199 对照驱动和与原包哈希一致的手机 ZIP；本地列表复查保留 ZinkFix、MemProbe、SyncFix 和 CPUWait。证据留本机 `rogue-199-control-20261221`。
+
+**历史存档定位补查（只读）：**通过盖世容器的文件管理界面查看 `C:\users\steamuser\Documents\Assassin's Creed Rogue`，可见 `AssassinRogue.ini`（423 B），未找到可确认属于该雪地场景的存档。`AppData` 和 `Program Files` 只查看顶层，不能据此断言容器中没有存档。未运行序章、未创建或覆盖存档，已返回本体详情；原场景的隔离副本及同场景对照仍缺失。现场 `CSF group 0` 也不是 Vulkan `subqueue 0` 的证据，补丁 004 的主机分配失败清理不适用于这项 tiler heap OOM。待取得可安全复用的同场景存档后再对照，证据目录 `rogue-old-save-20261221`。
 
 ## 补丁范围与验证
 
