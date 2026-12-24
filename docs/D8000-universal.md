@@ -1,6 +1,6 @@
 # D8000-b1 universal Android build
 
-Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds seven patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
+Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds eight patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
 
 ## Build
 
@@ -21,9 +21,9 @@ sh scripts/validate-binary.sh --abi android dist/android-d8000-universal/libvulk
 python3 scripts/compute-patch-series-id.py --profile d8000-universal
 ```
 
-The universal profile digest is `sha256:3b68732e8e1ac4d877db2890f96c4668efdb31d6bf7d559ca4d8055cd1533efb`. The tested configuration uses the pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b` (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`). The 246-patch baseline and the 247-patch candidate both applied without offsets or fuzz and passed Android arm64 ABI checks. The earlier 246-patch validation build had stripped library SHA-256 `026740b0c620e98d58b1ec8d4d07510e86f57c383f74bd17ef8f4cc03923613d`.
+The universal profile digest is `sha256:0cda7eac27854f8bc1e5adcc8e30b9ddb6b23b64e4033fccee72a25194468cce` for the 248-patch series, and was `sha256:3b68732e8e1ac4d877db2890f96c4668efdb31d6bf7d559ca4d8055cd1533efb` before d8000 008. The tested configuration uses the pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b` (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`). The 246-patch baseline, the 247-patch candidate and the 248-patch series all applied without offsets or fuzz and passed Android arm64 ABI checks. The earlier 246-patch validation build had stripped library SHA-256 `026740b0c620e98d58b1ec8d4d07510e86f57c383f74bd17ef8f4cc03923613d`; the 248-patch library is `3de16c8834a55af0596d062252ec1d8e371f8a017689fa375d1843ae803f4808`. The digest is taken over file bytes, so compute it from LF content; a checkout with CRLF line endings gives a different value.
 
-The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md) use a separate profile. Patch 007 is applied and hashed only for `d8000-universal`; the other seven profiles keep their patch selection and artifact IDs.
+The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md) use a separate profile. Patches 007 and 008 are applied and hashed only for `d8000-universal`; the other seven profiles keep their patch selection and artifact IDs.
 
 ## Device selection
 
@@ -40,6 +40,16 @@ Patch 007 backports Mesa `33e6787644a05af64415690e9ed466f1aab51d5a` to restore `
 On a Dimensity 8400 (MT6899), the Android arm64 candidate reached the Black Ops III title screen and rendered the animated main menu, with the model, textures, and menu text visible. Both runs used the same GameHub setup, `dxvk-v2.7.1-1-async`, and the existing per-game `PANVK_MT6878_WINE_WSI=1` opt-in. The baseline without patch 007 also passed first-present validation and rendered the opening sequence. The test stopped the baseline before the title screen when Android `MemAvailable` fell below the 1.5 GiB test guard. This was not an observed GPU crash and does not establish whether patch 007 is needed to reach the menu.
 
 Neither run reported `VK_ERROR_DEVICE_LOST` in the available Android logs. Kernel logs were not readable in this session. Campaign gameplay and long-run stability were not tested. The original device driver and settings were restored after the test.
+
+## GameHub bridge present-wait abort (patch 008), 2026-12-24
+
+Patch 008 makes the Wine presentation fallback of patches 003-005 the default whenever GameHub's GameScope bridge ICD loads the driver. GameHub marks that case with `GAMESCOPE_DRIVER_PATH` in the process environment. The bridge advertises `VK_KHR_present_wait` and `VK_EXT_swapchain_maintenance1` to the application but forwards `vkWaitForPresentKHR` with its own swapchain handle. PanVK reads its swapchain function table from that foreign object and jumps to a non-executable address, and the Wine process aborts with `Assertion failed: !status && "vkWaitForPresentKHR"` about one second after the first present. Patches 003 and 004 only covered one application name or an explicit opt-in for DXVK 2.7.1, so any other DXVK 2.7.1 title aborted without the per-game variable. The bridge failure depends on neither the application nor the engine version, so 008 checks neither the engine nor the board; the extension, its alias and both feature bits stay hidden together as before.
+
+`PANVK_MT6878_WINE_WSI` keeps its meaning: unset selects the fallback under the bridge, `1` still selects it for DXVK 2.7.1 on the listed boards outside GameHub, and any other value restores the previous capabilities. logcat reports the chosen path as `panvk: GameHub GameScope bridge WSI fallback` or `panvk: <reason> DXVK 2.7.1 WSI fallback`.
+
+### MT6878 validation
+
+On an MT6878 (Mali-G615 MC2, kbase CSF 1.21) with GameHub 7.0.1 and `dxvk-v2.7.1-1-async`, the local Hollow Knight install reached its main menu at 59-61 fps and stayed there for more than ten minutes, passed first-present validation (`LaunchValidationTrace terminal result=Passed`) and wrote no assertion to its Unity log, with no per-game environment variable. With `PANVK_MT6878_WINE_WSI=0` the same binary aborted as before; with `1` it reached the menu again. The installed library is the 83f1d30 series (d8000 001-004) plus this change (`8e2c0b15e3d12428168e150a7b232d5feaa42a120e64600b1a8945d54e6af3b9`), whose base rebuilt byte for byte as `9a17e999d1dd5fb7d67c2b7cc1611887ecf76753873973ffd02c82cae44d0189`. The complete 248-patch series reached the same menu. No save was opened. Gameplay and long sessions remain unverified.
 
 ## MT6899 Wine launch fixes, 2026-12-17
 

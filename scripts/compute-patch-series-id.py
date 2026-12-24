@@ -74,6 +74,10 @@ def main():
             if (rel == "patches/d8000/007-mt6899-v12-spill-refill-force.patch"
                     and args.profile != "d8000-universal"):
                 continue
+            # Likewise for the Wine presentation fallback under the GameHub bridge.
+            if (rel == "patches/d8000/008-gamehub-bridge-wsi-fallback.patch"
+                    and args.profile != "d8000-universal"):
+                continue
             if p.suffix == ".patch" or "/files/" in rel:
                 patch_files.append((rel, p))
 

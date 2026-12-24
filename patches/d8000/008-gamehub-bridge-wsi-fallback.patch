@@ -1,0 +1,55 @@
+Purpose: Default to the Wine presentation fallback under a Vulkan bridge ICD that forwards vkWaitForPresentKHR with its own swapchain handle.
+Source/Reference: Local analysis of the GameHub GameScope bridge ICD (GAMESCOPE_DRIVER_PATH); follow-up to d8000 004 and 005.
+Mesa base: 5a07217f034b3e50d8c7c7794f97a2df1742613b.
+Scope: d8000-universal, after 007. Under the bridge the fallback no longer depends on the game, engine version or SoC. PANVK_MT6878_WINE_WSI keeps its meaning: 1 opts in, any other value restores the previous capabilities.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 209640b..ba9638b 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -17,6 +17,7 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <poll.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
+ #ifdef __ANDROID__
+@@ -1500,23 +1501,29 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+     * on MT6878 and MT6899. GPU IDs alone also match other SoCs. */
+    const char *compat = os_get_option("PANVK_MT6878_WINE_WSI");
+    const bool opt_in = compat && !strcmp(compat, "1");
+-   if ((neon || opt_in) &&
+-       app->engine_name && !strcmp(app->engine_name, "DXVK") &&
+-       app->engine_version == VK_MAKE_API_VERSION(0, 2, 7, 1)) {
++   const bool dxvk271 = app->engine_name && !strcmp(app->engine_name, "DXVK") &&
++                        app->engine_version == VK_MAKE_API_VERSION(0, 2, 7, 1);
++   const bool opt_out = compat && strcmp(compat, "1");
++   /* GameHub's GameScope bridge hands vkWaitForPresentKHR its own swapchain
++    * whatever the app, so default to the fallback whenever it loads us. */
++   const bool bridge = getenv("GAMESCOPE_DRIVER_PATH") && !opt_out;
++   if (bridge || ((neon || opt_in) && dxvk271)) {
+       const uint64_t id = device->kmod.dev->props.gpu_id;
+       char board[PROP_VALUE_MAX];
+-      if (__system_property_get("ro.board.platform", board) > 0 &&
++      if (bridge ||
++          (__system_property_get("ro.board.platform", board) > 0 &&
+           ((id == 0xb8a31030 && !strcmp(board, "mt6878")) ||
+            (neon && id == 0x90800011 && !strcmp(board, "mt6893")) ||
+-           (id == 0xc8700010 && !strcmp(board, "mt6899")))) {
++            (id == 0xc8700010 && !strcmp(board, "mt6899"))))) {
+          supported_extensions.KHR_present_wait = false;
+          supported_features.presentWait = false;
+          supported_extensions.EXT_swapchain_maintenance1 = false;
+          supported_features.swapchainMaintenance1 = false;
+          supported_extensions.KHR_swapchain_maintenance1 = false;
+-         mesa_logi("panvk: %s DXVK 2.7.1 WSI fallback",
+-                   neon ? "Neon Abyss" :
+-                   id == 0xc8700010 ? "MT6899 Wine" : "MT6878 Wine");
++         mesa_logi("panvk: %s WSI fallback",
++                   bridge ? "GameHub GameScope bridge" :
++                   neon ? "Neon Abyss DXVK 2.7.1" :
++                   id == 0xc8700010 ? "MT6899 Wine DXVK 2.7.1" : "MT6878 Wine DXVK 2.7.1");
+       }
+    }
+ #endif
