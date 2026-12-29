@@ -2,6 +2,7 @@
   "profile": "d8000-universal",
   "panArch": [
     9,
+    10,
     11,
     12
   ],
@@ -19,6 +20,15 @@
       "gpuId": "0x90800011",
       "frontend": "JM",
       "kbaseUapi": "11.31"
+    },
+    {
+      "soc": "MT6896",
+      "chip": "8200",
+      "panArch": 10,
+      "gpuId": "0xa8670000",
+      "coreMask": "0x130013",
+      "frontend": "CSF",
+      "kbaseUapi": "1.5"
     },
     {
       "soc": "MT6878",

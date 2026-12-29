@@ -1,0 +1,87 @@
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -783,10 +783,10 @@
+    return VK_SUCCESS;
+ }
+ 
+-/* MT6893 GameHub presents through external RGBA8 buffers. The vendor
++/* GameHub presents through external RGBA8 buffers on these devices. The vendor
+  * Mapper4 implementation is not available to regular app processes. */
+ static bool
+-mt6893_cpu_rgba_layout(struct AHardwareBuffer *ahb,
++mtk_cpu_rgba_layout(struct AHardwareBuffer *ahb,
+                        const AHardwareBuffer_Desc *d,
+                        const native_handle_t *handle,
+                        VkImageDrmFormatModifierExplicitCreateInfoEXT *out,
+@@ -806,10 +806,19 @@
+        d->format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM ||
+        d->layers != 1 || !d->width || !d->height || d->stride < d->width ||
+        d->stride > UINT32_MAX / 4 || !handle || handle->numFds < 1 ||
+-       max_planes < 1 || __system_property_get("ro.board.platform", platform) <= 0 ||
+-       strcmp(platform, "mt6893"))
++       max_planes < 1 || __system_property_get("ro.board.platform", platform) <= 0)
+       return false;
+ 
++   /* The Dimensity 8200 reports the shared MT6895 board identifier.
++    * Check the actual SoC before allowing this read-only fallback. */
++   if (strcmp(platform, "mt6893")) {
++      char model[PROP_VALUE_MAX];
++      if (strcmp(platform, "mt6895") ||
++          __system_property_get("ro.soc.model", model) <= 0 ||
++          strcmp(model, "MT6896"))
++         return false;
++   }
++
+    const uint32_t pitch = d->stride * 4;
+    const uint64_t bytes = (uint64_t)pitch * d->height;
+    off_t size = -1;
+@@ -823,8 +832,8 @@
+        ((uint64_t)size != bytes &&
+         (page <= 0 || size % page != 0 ||
+          (uint64_t)size - bytes >= (uint64_t)page))) {
+-      mesa_logw("MT6893 AHB size mismatch: %lld expected %" PRIu64,
+-                (long long)size, bytes);
++      mesa_logw("%s AHB size mismatch: %lld expected %" PRIu64 " fds=%d",
++                platform, (long long)size, bytes, handle->numFds);
+       return false;
+    }
+ 
+@@ -832,7 +841,7 @@
+    int rc = AHardwareBuffer_lockPlanes(ahb, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN,
+                                        -1, NULL, &planes);
+    if (rc != 0) {
+-      mesa_logw("MT6893 AHB lockPlanes failed: %d", rc);
++      mesa_logw("%s AHB lockPlanes failed: %d", platform, rc);
+       return false;
+    }
+    bool valid = planes.planeCount == 1 && planes.planes[0].data &&
+@@ -840,8 +849,8 @@
+                 planes.planes[0].rowStride == pitch;
+    rc = AHardwareBuffer_unlock(ahb, NULL);
+    if (rc || !valid) {
+-      mesa_logw("MT6893 AHB invalid planes=%u pixel=%u row=%u unlock=%d",
+-                planes.planeCount, planes.planes[0].pixelStride,
++      mesa_logw("%s AHB invalid planes=%u pixel=%u row=%u unlock=%d",
++                platform, planes.planeCount, planes.planes[0].pixelStride,
+                 planes.planes[0].rowStride, rc);
+       return false;
+    }
+@@ -853,7 +862,8 @@
+       .pPlaneLayouts = layouts,
+    };
+    layouts[0] = (VkSubresourceLayout) { .rowPitch = pitch };
+-   mesa_logi("MT6893 AHB verified RGBA8 %ux%u pitch=%u", d->width, d->height, pitch);
++   mesa_logi("%s AHB verified RGBA8 %ux%u pitch=%u size=%lld usage=%#" PRIx64,
++             platform, d->width, d->height, pitch, (long long)size, d->usage);
+    return true;
+ #else
+    return false;
+@@ -882,7 +892,7 @@
+                                                        out_layouts, max_planes);
+    if (result == VK_ERROR_INVALID_EXTERNAL_HANDLE &&
+        ahardware_buffer != vk_android_owned_ahb &&
+-       mt6893_cpu_rgba_layout(ahardware_buffer, &description, handle, out,
++       mtk_cpu_rgba_layout(ahardware_buffer, &description, handle, out,
+                               out_layouts, max_planes))
+       return VK_SUCCESS;
+    if (result == VK_ERROR_INVALID_EXTERNAL_HANDLE)

@@ -1,0 +1,94 @@
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2467,7 +2467,7 @@
+    /* The Vulkan runtime includes both precompile keys for this partition. */
+    if (state && to_panvk_physical_device(device)->mt6896_native_s3tc &&
+        stages == (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)) {
+-      const uint32_t mt6896_link_abi = 0x82000009u;
++      const uint32_t mt6896_link_abi = 0x8200000au;
+       _mesa_blake3_update(&blake3_ctx, &mt6896_link_abi, sizeof(mt6896_link_abi));
+    }
+ #endif
+@@ -3385,6 +3385,49 @@
+    return true;
+ }
+ 
++#if PAN_ARCH == 10
++/* Reassign byte offsets only. VS stores, FS reads and descriptor emission
++ * all consume this layout by slot index/location, not by byte order. */
++static unsigned
++mt6896_repack_stride(struct pan_varying_layout *layout)
++{
++   unsigned count[5] = {0};
++   unsigned indices[5][PAN_MAX_VARYINGS];
++   for (unsigned i = 0; i < layout->count; ++i) {
++      const struct pan_varying_slot *s = pan_varying_layout_slot_at(layout, i);
++      if (!s || s->section != PAN_VARYING_SECTION_GENERIC)
++         continue;
++      if (s->location < VARYING_SLOT_VAR0 || s->location > VARYING_SLOT_VAR31 ||
++          nir_alu_type_get_type_size(s->alu_type) != 32 ||
++          !s->ncomps || s->ncomps > 4 || s->offset < 0)
++         return 0;
++      indices[s->ncomps][count[s->ncomps]++] = i;
++   }
++
++   /* Each vec3 still starts at a 16-byte boundary. Fill its unused word
++    * with a scalar when available. Skip layouts without a strict gain. */
++   struct pan_varying_layout tmp = *layout;
++   unsigned end = 0;
++   for (unsigned n = 4; n; --n) {
++      for (unsigned j = 0; j < count[n]; ++j) {
++         end = ALIGN_POT(end, n >= 3 ? 16 : n * 4);
++         tmp.slots[indices[n][j]].offset = end;
++         end += n * 4;
++         if (n == 3 && count[1]) {
++            tmp.slots[indices[1][--count[1]]].offset = end;
++            end += 4;
++         }
++      }
++   }
++   if (!end || end >= layout->generic_size_B)
++      return 0;
++   unsigned gain = layout->generic_size_B - end;
++   tmp.generic_size_B = end;
++   *layout = tmp;
++   return gain;
++}
++#endif
++
+ static const struct vk_shader_ops panvk_shader_ops;
+ 
+ static VkResult
+@@ -3620,6 +3663,23 @@
+             pan_varying_collect_formats(&varying_layout, nir, inputs.gpu_id);
+             pan_build_varying_layout_compact(&varying_layout, nir,
+                                              inputs.gpu_id);
++#if PAN_ARCH == 10
++            if (phys_dev->mt6896_native_s3tc && state && state->mv &&
++                !state->mv->view_mask && info->stage == MESA_SHADER_VERTEX &&
++                info->next_stage_mask == VK_SHADER_STAGE_FRAGMENT_BIT &&
++                noperspective_varyings && last_variant == PANVK_VS_VARIANT_HW) {
++               static int attempts, hits, saved;
++               unsigned delta = mt6896_repack_stride(&varying_layout);
++               int n = p_atomic_inc_return(&attempts);
++               int hit = delta ? p_atomic_inc_return(&hits) : p_atomic_read(&hits);
++               if (delta)
++                  p_atomic_add(&saved, delta);
++               if (n == 1 || !(n % 64) || (delta && hit == 1)) {
++                  mesa_logi("panvk: MT6896 perf10 stride attempts=%d hits=%d saved_bytes=%d",
++                            n, hit, p_atomic_read(&saved));
++               }
++            }
++#endif
+             inputs.varying_layout = &varying_layout;
+ #if PAN_ARCH >= 9
+             shader->gpu_prerast.io.varyings = varying_layout;
+@@ -4237,7 +4297,7 @@
+       if (removed)
+          p_atomic_add(&slots, removed);
+       if (pair == 1 || !(pair % 128) || (removed && hit == 1) || (count && packs == 1)) {
+-         mesa_logi("panvk: MT6896 perf9 linked pairs=%d trimmed=%d slots=%d packed=%d channels=%d",
++         mesa_logi("panvk: MT6896 perf10 linked pairs=%d trimmed=%d slots=%d packed=%d channels=%d",
+                    pair, hit, p_atomic_read(&slots), packs, p_atomic_read(&channels));
+       }
+    }

@@ -1,0 +1,190 @@
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -1083,7 +1083,8 @@
+ }
+ 
+ static VkResult
+-kbase_create_group(struct panvk_gpu_queue *queue)
++kbase_try_create_group(struct panvk_gpu_queue *queue, bool one_group,
++                       bool tiler_ir)
+ {
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    VkResult result;
+@@ -1092,8 +1093,6 @@
+ 
+    for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
+       queue->subqueues[i].kbase.group_handle = UINT32_MAX;
+-
+-   const bool one_group = debug_get_option_kbase_one_group();
+ 
+    for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++) {
+       struct panvk_subqueue *subq = &queue->subqueues[i];
+@@ -1102,7 +1101,7 @@
+          subq->kbase.group_handle = queue->subqueues[0].kbase.group_handle;
+       } else if (kbase_kmod_csf_group_create(
+                     dev->kmod.dev, one_group ? PANVK_SUBQUEUE_COUNT : 1,
+-                    one_group,
++                    tiler_ir,
+                     &subq->kbase.group_handle)) {
+          result = panvk_errorf(dev, VK_ERROR_INITIALIZATION_FAILED,
+                                "Failed to create a kbase queue group");
+@@ -1164,9 +1163,10 @@
+ 
+       subq->kbase.insert = 0;
+       subq->kbase.emitted_jobs = 0;
+-      mesa_logd("kbase: bound subqueue %u to group %u CSI0, ring CPU %p, "
++      mesa_logd("kbase: bound subqueue %u to group %u CSI%u, ring CPU %p, "
+                 "ring VA 0x%" PRIx64 ", user_io %p",
+-                i, subq->kbase.group_handle, subq->kbase.ringbuf_cpu,
++                i, subq->kbase.group_handle, one_group ? i : 0,
++                subq->kbase.ringbuf_cpu,
+                 subq->kbase.ringbuf_dev,
+                 subq->kbase.user_io);
+    }
+@@ -1176,6 +1176,32 @@
+ err_destroy_group:
+    kbase_destroy_group(queue);
+    return result;
++}
++
++static VkResult
++kbase_create_group(struct panvk_gpu_queue *queue)
++{
++   const bool tiler_ir = debug_get_option_kbase_one_group();
++
++#if PAN_ARCH == 10 && defined(__ANDROID__)
++   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
++   const struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(dev->vk.physical);
++   if (!tiler_ir && phys_dev->mt6896_native_s3tc &&
++       dev->kmod.dev->driver.version.major == 1 &&
++       dev->kmod.dev->driver.version.minor == 5 &&
++       panvk_get_csif_props(dev)->cs_slot_count >= PANVK_SUBQUEUE_COUNT) {
++      VkResult result = kbase_try_create_group(queue, true, false);
++      if (result == VK_SUCCESS) {
++         mesa_logi("panvk: MT6896 perf8 single CSG, 3 CS bound, tiler IR off");
++         return VK_SUCCESS;
++      }
++      mesa_logw("panvk: MT6896 perf8 single CSG failed (%d), retrying split CSGs",
++                (int)result);
++   }
++#endif
++
++   return kbase_try_create_group(queue, tiler_ir, tiler_ir);
+ }
+ 
+ #endif /* HAVE_PAN_KMOD_KBASE */
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -39,6 +39,7 @@
+ #include "nir_deref.h"
+ #include "nir_xfb_info.h"
+ #include "util/log.h"
++#include "util/u_atomic.h"
+ 
+ #include "shader_enums.h"
+ #include "vk_graphics_state.h"
+@@ -2462,6 +2463,14 @@
+    _mesa_blake3_update(&blake3_ctx, &gpu_prerast_abi, sizeof(gpu_prerast_abi));
+ #endif
+ #if PAN_ARCH >= 9
++#if PAN_ARCH == 10
++   /* The Vulkan runtime includes both precompile keys for this partition. */
++   if (state && to_panvk_physical_device(device)->mt6896_native_s3tc &&
++       stages == (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)) {
++      const uint32_t mt6896_link_abi = 0x82000007u;
++      _mesa_blake3_update(&blake3_ctx, &mt6896_link_abi, sizeof(mt6896_link_abi));
++   }
++#endif
+    const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
+    _mesa_blake3_update(&blake3_ctx, &robust_ssbo_vec, sizeof(robust_ssbo_vec));
+ #endif
+@@ -4010,6 +4019,62 @@
+    return result;
+ }
+ 
++#if PAN_ARCH == 10
++/* Only consider whole user slots before lowering I/O. Keep every component
++ * of every declared fragment input, even if its load happens to be dead.
++ * The common NIR helper additionally protects built-ins and VS self-reads.
++ */
++static bool
++mt6896_plain_io(const nir_variable *var)
++{
++   return !var->data.patch && !var->data.compact &&
++          !var->data.explicit_xfb_buffer && !var->data.explicit_xfb_stride &&
++          var->data.location >= 0 && var->data.location <= VARYING_SLOT_VAR31 &&
++          glsl_type_is_vector_or_scalar(var->type) &&
++          glsl_get_bit_size(var->type) == 32 &&
++          var->data.location_frac + glsl_get_vector_elements(var->type) <= 4;
++}
++
++static unsigned
++mt6896_trim_vs(nir_shader *vs, nir_shader *fs)
++{
++   if (vs->xfb_info || vs->info.io_lowered || fs->info.io_lowered)
++      return 0;
++
++   uint64_t keep = 0;
++   nir_foreach_shader_in_variable(var, fs) {
++      if (!mt6896_plain_io(var))
++         return 0;
++      keep |= BITFIELD64_BIT(var->data.location);
++   }
++   nir_foreach_shader_out_variable(var, vs) {
++      if (!mt6896_plain_io(var))
++         return 0;
++   }
++
++   nir_shader_gather_info(vs, nir_shader_get_entrypoint(vs));
++   nir_shader_gather_info(fs, nir_shader_get_entrypoint(fs));
++   if (vs->info.writes_memory || vs->info.outputs_written_indirectly ||
++       vs->info.outputs_read_indirectly || fs->info.inputs_read_indirectly ||
++       (vs->info.outputs_written & VARYING_BIT_VIEWPORT))
++      return 0;
++
++   keep |= fs->info.inputs_read | vs->info.outputs_read;
++   const uint64_t before = vs->info.outputs_written;
++   if (!(before & ~keep & ~BITFIELD64_MASK(VARYING_SLOT_VAR0)))
++      return 0;
++
++   uint64_t used[4] = {keep, keep, keep, keep};
++   uint64_t patches[4] = {0};
++   if (!nir_remove_unused_io_vars(vs, nir_var_shader_out, used, patches))
++      return 0;
++
++   NIR_PASS(_, vs, nir_opt_dce);
++   nir_shader_gather_info(vs, nir_shader_get_entrypoint(vs));
++   return util_bitcount64(before & ~vs->info.outputs_written);
++}
++#endif
++
+ static VkResult
+ compile_shaders(struct vk_device *vk_dev, uint32_t shader_count,
+                 struct vk_shader_compile_info *infos,
+@@ -4024,6 +4089,25 @@
+    VkResult result;
+    int32_t i;
+ 
++#if PAN_ARCH == 10
++   if (state && state->mv && !state->mv->view_mask && shader_count == 2 &&
++       infos[0].stage == MESA_SHADER_VERTEX &&
++       infos[1].stage == MESA_SHADER_FRAGMENT &&
++       infos[0].next_stage_mask == VK_SHADER_STAGE_FRAGMENT_BIT &&
++       to_panvk_physical_device(vk_dev->physical)->mt6896_native_s3tc) {
++      static int pairs, hits, slots;
++      unsigned removed = mt6896_trim_vs(infos[0].nir, infos[1].nir);
++      int pair = p_atomic_inc_return(&pairs);
++      int hit = removed ? p_atomic_inc_return(&hits) : p_atomic_read(&hits);
++      if (removed)
++         p_atomic_add(&slots, removed);
++      if (pair == 1 || !(pair % 128) || (removed && hit == 1)) {
++         mesa_logi("panvk: MT6896 perf8 linked pairs=%d trimmed=%d slots=%d",
++                   pair, hit, p_atomic_read(&slots));
++      }
++   }
++#endif
++
+    /* If we are linking VS and FS, we can use the static interpolation
+     * qualifiers from the FS in the VS.  Vulkan runtime passes us shaders in
+     * stage order, so the FS will always be last if it exists.

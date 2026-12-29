@@ -1,0 +1,200 @@
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2467,7 +2467,7 @@
+    /* The Vulkan runtime includes both precompile keys for this partition. */
+    if (state && to_panvk_physical_device(device)->mt6896_native_s3tc &&
+        stages == (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)) {
+-      const uint32_t mt6896_link_abi = 0x82000007u;
++      const uint32_t mt6896_link_abi = 0x82000009u;
+       _mesa_blake3_update(&blake3_ctx, &mt6896_link_abi, sizeof(mt6896_link_abi));
+    }
+ #endif
+@@ -4020,10 +4020,7 @@
+ }
+ 
+ #if PAN_ARCH == 10
+-/* Only consider whole user slots before lowering I/O. Keep every component
+- * of every declared fragment input, even if its load happens to be dead.
+- * The common NIR helper additionally protects built-ins and VS self-reads.
+- */
++/* Restrict the link pass to simple 32-bit I/O. */
+ static bool
+ mt6896_plain_io(const nir_variable *var)
+ {
+@@ -4035,9 +4032,142 @@
+           var->data.location_frac + glsl_get_vector_elements(var->type) <= 4;
+ }
+ 
++/* For each ordinary location, prove that all accesses are direct before
++ * changing either side. Keep interpolation qualifiers, types and locations.
++ * A consumer may declare fewer channels than the corresponding producer.
++ */
++struct mt6896_varying {
++   nir_variable *in, *out;
++   unsigned mask;
++   bool skip;
++};
++
++static void
++mt6896_scan_io(nir_shader *s, struct mt6896_varying *vars, bool input)
++{
++   nir_variable_mode mode = input ? nir_var_shader_in : nir_var_shader_out;
++   nir_foreach_variable_with_modes(var, s, mode) {
++      if (var->data.location < VARYING_SLOT_VAR0)
++         continue;
++      struct mt6896_varying *v = &vars[var->data.location - VARYING_SLOT_VAR0];
++      nir_variable **p = input ? &v->in : &v->out;
++      v->skip |= *p != NULL || var->data.location_frac ||
++                 var->data.always_active_io || var->constant_initializer ||
++                 var->data.per_view || var->data.per_primitive;
++      *p = var;
++   }
++
++   nir_foreach_function_impl(impl, s) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_deref)
++               continue;
++            nir_deref_instr *d = nir_instr_as_deref(instr);
++            if (d->deref_type != nir_deref_type_var || d->var->data.mode != mode ||
++                d->var->data.location < VARYING_SLOT_VAR0)
++               continue;
++            struct mt6896_varying *v = &vars[d->var->data.location - VARYING_SLOT_VAR0];
++            nir_foreach_use_including_if(src, &d->def) {
++               if (nir_src_is_if(src) || nir_src_use_instr(src)->type != nir_instr_type_intrinsic) {
++                  v->skip = true;
++                  break;
++               }
++               nir_intrinsic_instr *intr = nir_instr_as_intrinsic(nir_src_use_instr(src));
++               unsigned n = glsl_get_vector_elements(d->var->type);
++               if (intr->intrinsic != (input ? nir_intrinsic_load_deref : nir_intrinsic_store_deref) ||
++                   src != &intr->src[0] || intr->num_components != n ||
++                   (nir_intrinsic_access(intr) & ACCESS_VOLATILE) ||
++                   (!input && nir_intrinsic_write_mask(intr) != BITFIELD_MASK(n))) {
++                  v->skip = true;
++                  break;
++               }
++               if (input)
++                  v->mask |= nir_def_components_read(&intr->def);
++            }
++         }
++      }
++   }
++}
++
++static void
++mt6896_pack_io(nir_shader *s, struct mt6896_varying *vars, bool input)
++{
++   nir_variable_mode mode = input ? nir_var_shader_in : nir_var_shader_out;
++   nir_foreach_function_impl(impl, s) {
++      nir_builder b = nir_builder_create(impl);
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr_safe(instr, block) {
++            if (instr->type != nir_instr_type_deref)
++               continue;
++            nir_deref_instr *d = nir_instr_as_deref(instr);
++            if (d->deref_type != nir_deref_type_var || d->var->data.mode != mode ||
++                d->var->data.location < VARYING_SLOT_VAR0)
++               continue;
++            struct mt6896_varying *v = &vars[d->var->data.location - VARYING_SLOT_VAR0];
++            if (v->skip)
++               continue;
++            unsigned n = util_bitcount(v->mask);
++            d->type = d->var->type;
++            nir_foreach_use(src, &d->def) {
++               nir_intrinsic_instr *intr = nir_instr_as_intrinsic(nir_src_use_instr(src));
++               unsigned old = intr->num_components;
++               intr->num_components = n;
++               if (input) {
++                  unsigned swiz[4] = {0};
++                  unsigned j = 0;
++                  u_foreach_bit(c, v->mask)
++                     swiz[c] = j++;
++                  b.cursor = nir_after_instr(&intr->instr);
++                  intr->def.num_components = n;
++                  nir_def *restore = nir_swizzle(&b, &intr->def, swiz, old);
++                  nir_def_rewrite_uses_after(&intr->def, restore);
++               } else {
++                  b.cursor = nir_before_instr(&intr->instr);
++                  nir_src_rewrite(&intr->src[1], nir_channels(&b, intr->src[1].ssa, v->mask));
++                  nir_intrinsic_set_write_mask(intr, BITFIELD_MASK(n));
++               }
++            }
++         }
++      }
++      nir_progress(true, impl, nir_metadata_control_flow);
++   }
++   NIR_PASS(_, s, nir_opt_copy_prop);
++   NIR_PASS(_, s, nir_opt_dce);
++   nir_shader_gather_info(s, nir_shader_get_entrypoint(s));
++}
++
++static unsigned
++mt6896_pack_linked(nir_shader *vs, nir_shader *fs)
++{
++   struct mt6896_varying vars[32] = {0};
++   mt6896_scan_io(fs, vars, true);
++   mt6896_scan_io(vs, vars, false);
++   unsigned removed = 0;
++   for (unsigned i = 0; i < ARRAY_SIZE(vars); ++i) {
++      struct mt6896_varying *v = &vars[i];
++      if (v->skip || !v->in || !v->out || !v->mask ||
++          (vs->info.outputs_read & VARYING_BIT_VAR(i)) ||
++          glsl_get_base_type(v->in->type) != glsl_get_base_type(v->out->type) ||
++          glsl_get_vector_elements(v->in->type) > glsl_get_vector_elements(v->out->type) ||
++          util_bitcount(v->mask) >= glsl_get_vector_elements(v->out->type)) {
++         v->skip = true;
++         continue;
++      }
++      unsigned n = util_bitcount(v->mask);
++      removed += glsl_get_vector_elements(v->out->type) - n;
++      v->out->type = v->in->type = glsl_vector_type(glsl_get_base_type(v->in->type), n);
++   }
++   if (removed) {
++      mt6896_pack_io(vs, vars, false);
++      mt6896_pack_io(fs, vars, true);
++   }
++   return removed;
++}
++
+ static unsigned
+-mt6896_trim_vs(nir_shader *vs, nir_shader *fs)
++mt6896_trim_vs(nir_shader *vs, nir_shader *fs, unsigned *channels)
+ {
++   *channels = 0;
+    if (vs->xfb_info || vs->info.io_lowered || fs->info.io_lowered)
+       return 0;
+ 
+@@ -4059,6 +4189,7 @@
+        (vs->info.outputs_written & VARYING_BIT_VIEWPORT))
+       return 0;
+ 
++   *channels = mt6896_pack_linked(vs, fs);
+    keep |= fs->info.inputs_read | vs->info.outputs_read;
+    const uint64_t before = vs->info.outputs_written;
+    if (!(before & ~keep & ~BITFIELD64_MASK(VARYING_SLOT_VAR0)))
+@@ -4095,15 +4226,19 @@
+        infos[1].stage == MESA_SHADER_FRAGMENT &&
+        infos[0].next_stage_mask == VK_SHADER_STAGE_FRAGMENT_BIT &&
+        to_panvk_physical_device(vk_dev->physical)->mt6896_native_s3tc) {
+-      static int pairs, hits, slots;
+-      unsigned removed = mt6896_trim_vs(infos[0].nir, infos[1].nir);
++      static int pairs, hits, slots, packed, channels;
++      unsigned count;
++      unsigned removed = mt6896_trim_vs(infos[0].nir, infos[1].nir, &count);
++      int packs = count ? p_atomic_inc_return(&packed) : p_atomic_read(&packed);
++      if (count)
++         p_atomic_add(&channels, count);
+       int pair = p_atomic_inc_return(&pairs);
+       int hit = removed ? p_atomic_inc_return(&hits) : p_atomic_read(&hits);
+       if (removed)
+          p_atomic_add(&slots, removed);
+-      if (pair == 1 || !(pair % 128) || (removed && hit == 1)) {
+-         mesa_logi("panvk: MT6896 perf8 linked pairs=%d trimmed=%d slots=%d",
+-                   pair, hit, p_atomic_read(&slots));
++      if (pair == 1 || !(pair % 128) || (removed && hit == 1) || (count && packs == 1)) {
++         mesa_logi("panvk: MT6896 perf9 linked pairs=%d trimmed=%d slots=%d packed=%d channels=%d",
++                   pair, hit, p_atomic_read(&slots), packs, p_atomic_read(&channels));
+       }
+    }
+ #endif

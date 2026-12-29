@@ -82,6 +82,10 @@ def main():
             if (rel == "patches/d8000/009-kbase-tiler-heap-incremental-rendering.patch"
                     and args.profile != "d8000-universal"):
                 continue
+            # MT6896 follows the D8000 stack in the universal profile only.
+            if (rel.startswith("patches/mt6896/")
+                    and args.profile != "d8000-universal"):
+                continue
             if p.suffix == ".patch" or "/files/" in rel:
                 patch_files.append((rel, p))
 

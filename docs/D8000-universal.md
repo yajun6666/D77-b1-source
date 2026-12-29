@@ -1,6 +1,6 @@
 # D8000-b1 universal Android build
 
-Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds nine patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
+Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds nine D8000 patches and five MT6896 patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
 
 ## Build
 
@@ -21,7 +21,9 @@ sh scripts/validate-binary.sh --abi android dist/android-d8000-universal/libvulk
 python3 scripts/compute-patch-series-id.py --profile d8000-universal
 ```
 
-The universal profile digest is `sha256:2a1bd0873eb79a7f29a98f1146150e41c10e4a6f37a7f46fbc346fcbdb8a742d` for the 249-patch series, and was `sha256:0cda7eac27854f8bc1e5adcc8e30b9ddb6b23b64e4033fccee72a25194468cce` for the 248-patch series and `sha256:3b68732e8e1ac4d877db2890f96c4668efdb31d6bf7d559ca4d8055cd1533efb` before d8000 008. The tested configuration uses the pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b` (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`). The 246-patch baseline, the 247-patch candidate and the 248-patch series all applied without offsets or fuzz and passed Android arm64 ABI checks. The 249-patch series passed the strict replay and a rebuild from the replayed tree reproduced the library byte for byte. The earlier 246-patch validation build had stripped library SHA-256 `026740b0c620e98d58b1ec8d4d07510e86f57c383f74bd17ef8f4cc03923613d`; the 248-patch library is `3de16c8834a55af0596d062252ec1d8e371f8a017689fa375d1843ae803f4808` and the 249-patch library is `665a025ff213e9b9949a1d6be166476d1c94b454e74d211103abe53e6d90f79e`. The digest is taken over file bytes, so compute it from LF content; a checkout with CRLF line endings gives a different value.
+The 254-patch universal series adds MT6896 support. Its patch-series digest is `sha256:482a5300a2bfdc2ae32f74292541ea6920b2d9f87c3ae218cd6cf419a511f080`. The stripped Android arm64 library produced with the build configuration above has SHA-256 `cfd58955d4a1a8f6c24fd7e49aa74b17ad8dfda6868a7ce0c61de03ff7e71b32`. The five MT6896 patches are selected and hashed only for this profile.
+
+The previous universal profile digest was `sha256:2a1bd0873eb79a7f29a98f1146150e41c10e4a6f37a7f46fbc346fcbdb8a742d` for the 249-patch series, and was `sha256:0cda7eac27854f8bc1e5adcc8e30b9ddb6b23b64e4033fccee72a25194468cce` for the 248-patch series and `sha256:3b68732e8e1ac4d877db2890f96c4668efdb31d6bf7d559ca4d8055cd1533efb` before d8000 008. The tested configuration uses the pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b` (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`). The 246-patch baseline, the 247-patch candidate and the 248-patch series all applied without offsets or fuzz and passed Android arm64 ABI checks. The 249-patch series passed the strict replay and a rebuild from the replayed tree reproduced the library byte for byte. The earlier 246-patch validation build had stripped library SHA-256 `026740b0c620e98d58b1ec8d4d07510e86f57c383f74bd17ef8f4cc03923613d`; the 248-patch library is `3de16c8834a55af0596d062252ec1d8e371f8a017689fa375d1843ae803f4808` and the 249-patch library is `665a025ff213e9b9949a1d6be166476d1c94b454e74d211103abe53e6d90f79e`. The digest is taken over file bytes, so compute it from LF content; a checkout with CRLF line endings gives a different value.
 
 The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md) use a separate profile. Patches 007, 008 and 009 are applied and hashed only for `d8000-universal`; the other seven profiles keep their patch selection and artifact IDs.
 
@@ -30,6 +32,17 @@ The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md
 - MT6899 uses the physical seven-core mask for the 112-byte CSF group request and resolves the AHB payload once per property query. This requires the board, GPU ID, variant 4, core mask, CSF firmware and uAPI in the tested configuration. Set PANVK_MT6899_DISABLE=1 to use the previous behavior.
 - MT6878 uses the shared CSF path. Its GPU ID also occurs on MT6897. The two-core configuration does not select an MT6897-specific workaround.
 - MT6893 adds one readback usage to the existing RGBA8 mapper fallback. Platform, size, CPU plane and pitch checks remain required. G77 MSRTSS policy is unchanged.
+
+## MT6896 Dimensity 8200
+
+The tested device is `pearl`, with Mali-G610 MC6 (`0xa8670000`), shader core mask `0x130013` and kbase CSF uAPI 1.5. Android reports board `mt6895` and SoC `MT6896`. The patch set makes the following changes.
+
+- Allow the existing read-only RGBA8 AHardwareBuffer fallback for the matching Android board and SoC. Size, pitch and locked CPU plane checks still have to pass.
+- Use native BC1 to BC3 on the matching GPU when the reported format bits and sampler capabilities allow it. Keep BC emulation for the remaining formats.
+- Try binding the three command streams to one group on the tested uAPI when the firmware exposes enough slots. Clean up and retry with split groups on initialization failure. This path leaves incremental rendering disabled and preserves synchronization and timeouts.
+- Trim unused vertex outputs and compact the varying layout for eligible linked vertex and fragment shaders. The linked shader cache includes its own ABI marker. Unsupported layouts keep their existing path.
+
+The reconstructed source and stripped library match the on-device perf10 build. In GameHub's Tomb Raider (2013) benchmark at 1280×720 with matched in-game settings, the open-source library with DXVK 2.7.1-1-async averaged 28.7 FPS in the same-container comparison and 28.0 FPS on the subsequent run. The system driver with DXVK 1.10.3-async averaged 44.2 FPS. Both used Proton 12.29 and the device's highest performance mode. The combinations use different DXVK versions. Validation covers the built-in benchmark on this device. Other games and long sessions have yet to be tested with this patch set.
 
 ## Shared shader compiler fix (patch 007), 2026-12-21
 
