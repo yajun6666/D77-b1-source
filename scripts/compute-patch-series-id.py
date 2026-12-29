@@ -78,6 +78,10 @@ def main():
             if (rel == "patches/d8000/008-gamehub-bridge-wsi-fallback.patch"
                     and args.profile != "d8000-universal"):
                 continue
+            # Likewise for the kbase tiler heap incremental rendering layout.
+            if (rel == "patches/d8000/009-kbase-tiler-heap-incremental-rendering.patch"
+                    and args.profile != "d8000-universal"):
+                continue
             if p.suffix == ".patch" or "/files/" in rel:
                 patch_files.append((rel, p))
 

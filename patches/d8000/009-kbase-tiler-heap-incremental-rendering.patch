@@ -1,0 +1,243 @@
+Purpose: Keep the Vulkan device when kbase refuses a tiler heap chunk: the TILER_OOM raised on the vertex/tiler CS is handled by the incremental rendering handler of a shared queue group instead of ending in CS_UNRECOVERABLE and a GPU reset.
+Source/Reference: Port of jm-v7-wip 0161 and 0167 onto the d8000 line (the same change was validated there on Mali-G615 v11 with a MediaTek CSF 1.21 kernel).
+Mesa base: 5a07217f034b3e50d8c7c7794f97a2df1742613b.
+Scope: d8000-universal, after 008, kbase (Android Mali) only. On v11 all subqueues of a queue share one kbase queue group created with BASE_CSF_TILER_OOM_EXCEPTION_FLAG and each fragment pass hands its heap chunks back (FINISH_FRAGMENT without the FRAGMENT_COMPLETED/FRAGMENT_END heap statistics). PANVK_KBASE_TILER_IR=1 forces the layout on, =0 restores one queue group per subqueue with heap renewal as the only chunk recycling. Other architectures keep the old behaviour by default.
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 65e9d2e..09e32f5 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -656,11 +656,12 @@ kbase_kmod_get_flush_id(const struct pan_kmod_dev *dev)
+  * tiler unit, all fragment/compute endpoints.  Priority 0 is
+  * BASE_QUEUE_GROUP_PRIORITY_HIGH: resist CSG rotation so the Pixel kbase
+  * off-slot heap-reclaim shrinker cannot empty our tiler heaps under memory
+- * pressure.  Tiler heap growth is serviced by the kernel OOM path, so no
+- * CSI exception handler is requested (BASE_CSF_TILER_OOM_EXCEPTION_FLAG was
+- * tried and is ineffective: the group is terminated on an unhandled OOM
+- * regardless).  csi_handlers/dvs_buf stay 0 in every layout, so the kernel
+- * compat handlers build the same request whichever layout is used. */
++ * pressure.  Tiler heap growth is serviced by the kernel OOM path.  At
++ * max_chunks kbase terminates the group, unless csi_handlers has
++ * BASE_CSF_TILER_OOM_EXCEPTION_FLAG: it then answers with a NULL chunk and
++ * the firmware raises TILER_OOM on the CS that registered the incremental
++ * rendering handler (the fragment CS, in the same queue group as the
++ * vertex/tiler CS).  The 32-byte layout has no csi_handlers. */
+ #define KBASE_GROUP_CREATE_IN(cs_count)                                        \
+    .tiler_mask = 1, .fragment_mask = ~0ull, .compute_mask = ~0ull,            \
+    .cs_min = (cs_count), .priority = 0, .tiler_max = 1, .fragment_max = 64,   \
+@@ -676,7 +677,8 @@ kbase_kmod_is_mt6899(const struct pan_kmod_dev *dev)
+ static int
+ kbase_csf_group_create_ioctl(const struct pan_kmod_dev *dev,
+                              unsigned layout, bool fault_report,
+-                             uint32_t cs_queue_count, uint32_t *group_handle)
++                             uint32_t cs_queue_count, uint8_t csi_handlers,
++                             uint32_t *group_handle)
+ {
+    const int fd = dev->fd;
+    STATIC_ASSERT(sizeof(union kbase_ioctl_cs_queue_group_create_1_6) == 32);
+@@ -687,6 +689,7 @@ kbase_csf_group_create_ioctl(const struct pan_kmod_dev *dev,
+       /* uAPI 1.25+: ask for recoverable CS faults through read(). */
+       union kbase_ioctl_cs_queue_group_create req = {
+          .in = { KBASE_GROUP_CREATE_IN(cs_queue_count),
++                 .csi_handlers = csi_handlers,
+                  .cs_fault_report_enable = fault_report },
+       };
+       /* Restrict the MC7 request to the physically present, sparse cores.
+@@ -701,7 +704,8 @@ kbase_csf_group_create_ioctl(const struct pan_kmod_dev *dev,
+       *group_handle = req.out.group_handle;
+    } else if (layout == 40) {
+       union kbase_ioctl_cs_queue_group_create_1_18 req = {
+-         .in = { KBASE_GROUP_CREATE_IN(cs_queue_count) },
++         .in = { KBASE_GROUP_CREATE_IN(cs_queue_count),
++                 .csi_handlers = csi_handlers },
+       };
+       if (ioctl(fd, KBASE_IOCTL_CS_QUEUE_GROUP_CREATE_1_18, &req))
+          return -1;
+@@ -719,12 +723,17 @@ kbase_csf_group_create_ioctl(const struct pan_kmod_dev *dev,
+ 
+ int
+ kbase_kmod_csf_group_create(struct pan_kmod_dev *dev, uint32_t cs_queue_count,
+-                            uint32_t *group_handle)
++                            bool tiler_oom_handler, uint32_t *group_handle)
+ {
+    struct kbase_kmod_dev *kbase_dev =
+       container_of(dev, struct kbase_kmod_dev, base);
+    const bool fault_report =
+       pan_kmod_driver_version_at_least(&dev->driver, 1, 25);
++   const uint8_t csi_handlers =
++      tiler_oom_handler &&
++              pan_kmod_driver_version_at_least(&dev->driver, 1, 12)
++         ? BASE_CSF_TILER_OOM_EXCEPTION_FLAG
++         : 0;
+    unsigned layouts[3], n;
+    int err = 0;
+ 
+@@ -734,13 +743,23 @@ kbase_kmod_csf_group_create(struct pan_kmod_dev *dev, uint32_t cs_queue_count,
+                                                    dev->driver.version.minor,
+                                                    layouts);
+ 
++   /* The kernel's 32-byte compat handler drops csi_handlers (CSF 1.19-1.24
++    * kernels such as MediaTek 1.21 try 32 bytes first): try the layouts that
++    * carry the flag first. */
++   if (csi_handlers && n > 1 && layouts[0] == 32) {
++      memmove(layouts, layouts + 1, (n - 1) * sizeof(layouts[0]));
++      layouts[n - 1] = 32;
++   }
++
+    for (unsigned i = 0; i < n; i++) {
+       if (kbase_csf_group_create_ioctl(dev, layouts[i], fault_report,
+-                                       cs_queue_count, group_handle) == 0) {
++                                       cs_queue_count, csi_handlers,
++                                       group_handle) == 0) {
+          if (p_atomic_cmpxchg(&kbase_dev->group_create_layout, 0,
+                               layouts[i]) == 0)
+-            mesa_logi("kbase: queue_group_create layout=%u bytes",
+-                      layouts[i]);
++            mesa_logi("kbase: queue_group_create layout=%u bytes, %u CS, "
++                      "csi_handlers 0x%x",
++                      layouts[i], cs_queue_count, csi_handlers);
+          return 0;
+       }
+ 
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index ffeb76f..731977e 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -82,8 +82,10 @@ bool kbase_kmod_supports_dmabuf(const struct pan_kmod_dev *dev);
+  * page and kick.  Progress is visible through CS_EXTRACT / CS_ACTIVE in
+  * the output page.
+  */
++/* tiler_oom_handler: request BASE_CSF_TILER_OOM_EXCEPTION_FLAG (uAPI 1.12+;
++ * ignored on older kernels). */
+ int kbase_kmod_csf_group_create(struct pan_kmod_dev *dev,
+-                                uint32_t cs_queue_count,
++                                uint32_t cs_queue_count, bool tiler_oom_handler,
+                                 uint32_t *group_handle);
+ 
+ /* kbase counts va_pages, alias lengths and mmap handle offsets in kernel
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 078158f..284776c 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -73,6 +73,13 @@ cmdbuf_skips_gpu_heap_ops(const struct panvk_cmd_buffer *cmdbuf)
+    return phys_dev->kbase_node_path[0] != '\0';
+ }
+ 
++/* kbase incremental rendering (panvk_vX_gpu_queue.c).  On by default on v11
++ * only, where it is verified with MediaTek kbase.  PANVK_KBASE_TILER_IR=1
++ * forces it on where the kernel layout is accepted; =0 restores one queue
++ * group per subqueue with heap renewal as the only chunk recycling. */
++DEBUG_GET_ONCE_BOOL_OPTION(kbase_tiler_ir, "PANVK_KBASE_TILER_IR",
++                           PAN_ARCH == 11)
++
+ static bool
+ render_needs_zs_crc_ext(struct panvk_cmd_buffer *cmdbuf)
+ {
+@@ -7405,11 +7412,21 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+          cs_defer(SB_WAIT_ITER(sb_upd_ctx.cur_sb), SB_ITER(sb_upd_ctx.next_sb));
+ #endif
+ 
+-      if (cmdbuf_skips_gpu_heap_ops(cmdbuf)) {
++      /* On kbase, FINISH_FRAGMENT without the FRAGMENT_COMPLETED increment
++       * (and no FRAGMENT_END, see cmdbuf_skips_gpu_heap_ops()) still gives
++       * the pass's chunks back to the heap context.  Without it a heap
++       * generation only grows until the queue's heap renewal, and once
++       * earlier passes hold every chunk, the incremental rendering handler
++       * frees nothing and the tiler OOMs forever (firmware hang, X6 Pro
++       * with 8 max chunks).  PANVK_KBASE_TILER_IR=0: old behaviour. */
++      const bool heap_stats = !cmdbuf_skips_gpu_heap_ops(cmdbuf);
++
++      if (!heap_stats && !debug_get_option_kbase_tiler_ir()) {
+          /* Heap chunks are reclaimed by the queue's heap renewal. */
+       } else if (td_count == 1) {
+          cs_load_to(b, completed, cur_tiler, BITFIELD_MASK(4), 40);
+-         cs_finish_fragment(b, true, completed_top, completed_bottom, async);
++         cs_finish_fragment(b, heap_stats, completed_top, completed_bottom,
++                            async);
+       } else if (td_count > 1) {
+          cs_while(b, MALI_CS_CONDITION_GREATER, tiler_count) {
+             cs_load_to(b, completed, cur_tiler, BITFIELD_MASK(4), 40);
+@@ -7419,7 +7436,8 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+                cs_add_imm64(b, cur_tiler, cur_tiler, pan_size(TILER_CONTEXT));
+             cs_add_imm32(b, tiler_count, tiler_count, -1);
+          }
+-         cs_frag_end(b, async);
++         if (heap_stats)
++            cs_frag_end(b, async);
+       }
+ 
+ #if PAN_ARCH >= 11
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index f3c2906..f422b84 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -1039,6 +1039,17 @@ kbase_queue_wait_current(struct panvk_gpu_queue *queue,
+    return VK_SUCCESS;
+ }
+ 
++/* All subqueues in one kbase queue group (CS i = subqueue i, the panthor
++ * layout), with the tiler OOM exception flag.  At max_chunks kbase then
++ * answers a tiler OOM with a NULL chunk instead of terminating the group, and
++ * the firmware runs the fragment CS's TILER_OOM handler (incremental
++ * rendering, panvk_vX_exception_handler.c), which only reaches CSs of the
++ * group that hit the OOM.  One group per subqueue (PANVK_KBASE_TILER_IR=0,
++ * the old layout) turns every heap exhaustion into DEVICE_LOST.  On by
++ * default on v11 only, where it is verified with MediaTek kbase. */
++DEBUG_GET_ONCE_BOOL_OPTION(kbase_one_group, "PANVK_KBASE_TILER_IR",
++                           PAN_ARCH == 11)
++
+ static void
+ kbase_destroy_group(struct panvk_gpu_queue *queue)
+ {
+@@ -1055,10 +1066,18 @@ kbase_destroy_group(struct panvk_gpu_queue *queue)
+       subq->kbase.ringbuf_bo = NULL;
+       subq->kbase.user_io = NULL;
+ 
+-      if (subq->kbase.group_handle != UINT32_MAX) {
+-         kbase_kmod_csf_group_destroy(dev->kmod.dev,
+-                                      subq->kbase.group_handle);
+-         subq->kbase.group_handle = UINT32_MAX;
++   }
++
++   /* In the one-group layout every subqueue holds the same handle. */
++   for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++) {
++      const uint32_t handle = queue->subqueues[i].kbase.group_handle;
++
++      if (handle == UINT32_MAX)
++         continue;
++      kbase_kmod_csf_group_destroy(dev->kmod.dev, handle);
++      for (uint32_t j = i; j < PANVK_SUBQUEUE_COUNT; j++) {
++         if (queue->subqueues[j].kbase.group_handle == handle)
++            queue->subqueues[j].kbase.group_handle = UINT32_MAX;
+       }
+    }
+ }
+@@ -1074,11 +1093,17 @@ kbase_create_group(struct panvk_gpu_queue *queue)
+    for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
+       queue->subqueues[i].kbase.group_handle = UINT32_MAX;
+ 
++   const bool one_group = debug_get_option_kbase_one_group();
++
+    for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++) {
+       struct panvk_subqueue *subq = &queue->subqueues[i];
+ 
+-      if (kbase_kmod_csf_group_create(dev->kmod.dev, 1,
+-                                      &subq->kbase.group_handle)) {
++      if (one_group && i > 0) {
++         subq->kbase.group_handle = queue->subqueues[0].kbase.group_handle;
++      } else if (kbase_kmod_csf_group_create(
++                    dev->kmod.dev, one_group ? PANVK_SUBQUEUE_COUNT : 1,
++                    one_group,
++                    &subq->kbase.group_handle)) {
+          result = panvk_errorf(dev, VK_ERROR_INITIALIZATION_FAILED,
+                                "Failed to create a kbase queue group");
+          goto err_destroy_group;
+@@ -1128,7 +1153,7 @@ kbase_create_group(struct panvk_gpu_queue *queue)
+       }
+ 
+       subq->kbase.user_io = kbase_kmod_csf_queue_bind(
+-         dev->kmod.dev, subq->kbase.group_handle, 0,
++         dev->kmod.dev, subq->kbase.group_handle, one_group ? i : 0,
+          subq->kbase.ringbuf_dev,
+          KBASE_RINGBUF_SIZE);
+       if (!subq->kbase.user_io) {
