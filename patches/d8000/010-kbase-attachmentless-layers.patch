@@ -1,0 +1,83 @@
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 284776c..dde8f33 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -2311,9 +2311,30 @@ set_provoking_vertex_mode(struct panvk_cmd_buffer *cmdbuf,
+    }
+ }
+
++static VkResult split_render_ctx(struct panvk_cmd_buffer *cmdbuf);
++
+ static VkResult
+-get_render_ctx(struct panvk_cmd_buffer *cmdbuf)
++get_draw_render_ctx(struct panvk_cmd_buffer *cmdbuf, bool layer_zero_only)
+ {
++#if PAN_ARCH == 10
++   struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++
++   if (render->fb.deferred_layer_count && !layer_zero_only) {
++      VkResult result = split_render_ctx(cmdbuf);
++      if (result != VK_SUCCESS)
++         return result;
++
++      render->layer_count = render->fb.deferred_layer_count;
++      render->fb.deferred_layer_count = 0;
++   } else if (layer_zero_only && render->layer_count > MAX_LAYERS_PER_TILER_DESC &&
++              !render->tiler && !render->fbds.gpu && !render->flags &&
++              !render->bound_attachments && !render->view_mask &&
++              cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY &&
++              cmdbuf_skips_gpu_heap_ops(cmdbuf)) {
++      render->fb.deferred_layer_count = render->layer_count;
++      render->layer_count = 1;
++   }
++#endif
+    panvk_per_arch(cmd_select_tile_size)(cmdbuf);
+
+    VkResult result = get_tiler_desc(cmdbuf);
+@@ -2323,6 +2344,12 @@ get_render_ctx(struct panvk_cmd_buffer *cmdbuf)
+    return get_fb_descs(cmdbuf);
+ }
+
++static VkResult
++get_render_ctx(struct panvk_cmd_buffer *cmdbuf)
++{
++   return get_draw_render_ctx(cmdbuf, false);
++}
++
+ static void
+ prepare_vs(struct panvk_cmd_buffer *cmdbuf,
+            const struct panvk_shader_variant *vs)
+@@ -3026,8 +3053,6 @@ get_tiler_flags_override(const struct panvk_draw_info *draw)
+    return flags_override;
+ }
+
+-static VkResult split_render_ctx(struct panvk_cmd_buffer *cmdbuf);
+-
+ static VkResult
+ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+              const struct panvk_draw_info *draw)
+@@ -3111,7 +3136,9 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+    }
+
+    if (reemit_render_ctx || !inherits_render_ctx(cmdbuf)) {
+-      result = get_render_ctx(cmdbuf);
++      const bool layer_zero_only = !draw->gpu_prerast_generated &&
++                                   !(vs->info.outputs_written & VARYING_BIT_LAYER);
++      result = get_draw_render_ctx(cmdbuf, layer_zero_only);
+       if (result != VK_SUCCESS)
+          return result;
+    }
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 9943277..19aae14 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -92,6 +92,9 @@ struct panvk_rendering_state {
+
+       /* nr_samples to be used before framebuffer / tiler descriptor are emitted */
+       uint32_t nr_samples;
++#if PAN_ARCH == 10
++      uint32_t deferred_layer_count;
++#endif
+
+ #if PAN_ARCH < 9
+       uint32_t bo_count;

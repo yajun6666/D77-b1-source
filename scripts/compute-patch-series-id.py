@@ -78,8 +78,8 @@ def main():
             if (rel == "patches/d8000/008-gamehub-bridge-wsi-fallback.patch"
                     and args.profile != "d8000-universal"):
                 continue
-            # Likewise for the kbase tiler heap incremental rendering layout.
-            if (rel == "patches/d8000/009-kbase-tiler-heap-incremental-rendering.patch"
+            if (rel in ("patches/d8000/009-kbase-tiler-heap-incremental-rendering.patch",
+                        "patches/d8000/010-kbase-attachmentless-layers.patch")
                     and args.profile != "d8000-universal"):
                 continue
             # MT6896 follows the D8000 stack in the universal profile only.

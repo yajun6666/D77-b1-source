@@ -1,6 +1,6 @@
 # D8000-b1 universal Android build
 
-Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds nine D8000 patches and five MT6896 patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
+Experimental arm64 PanVK on mali_kbase. The opt-in `d8000-universal` build adds ten D8000 patches and five MT6896 patches after the existing CSF and JM stack. Legacy build profiles keep their own selection. The JM v7 patches 002–005 have refreshed line numbers only. The historical RC5 WIP series and the archived MT6899 R3 patch set are outside this build.
 
 ## Build
 
@@ -21,11 +21,23 @@ sh scripts/validate-binary.sh --abi android dist/android-d8000-universal/libvulk
 python3 scripts/compute-patch-series-id.py --profile d8000-universal
 ```
 
-The 254-patch universal series adds MT6896 support. Its patch-series digest is `sha256:482a5300a2bfdc2ae32f74292541ea6920b2d9f87c3ae218cd6cf419a511f080`. The stripped Android arm64 library produced with the build configuration above has SHA-256 `cfd58955d4a1a8f6c24fd7e49aa74b17ad8dfda6868a7ce0c61de03ff7e71b32`. The five MT6896 patches are selected and hashed only for this profile.
+The 255-patch universal series has digest `sha256:97f6b037d702c281638f509e7b6ed121992a817680fa46f2058ade4507274380`. Strict replay on the pinned Mesa tree and an independent Android arm64 build reproduced the tested library byte for byte. Its stripped SHA-256 is `49c195cba3ef4582db7c7f61a2e01407229a162adc29adb822e7e1acb4806e65`.
+
+The 254-patch universal series added MT6896 support. Its patch-series digest is `sha256:482a5300a2bfdc2ae32f74292541ea6920b2d9f87c3ae218cd6cf419a511f080`. The stripped Android arm64 library produced with the build configuration above has SHA-256 `cfd58955d4a1a8f6c24fd7e49aa74b17ad8dfda6868a7ce0c61de03ff7e71b32`. The five MT6896 patches are selected and hashed only for this profile.
 
 The previous universal profile digest was `sha256:2a1bd0873eb79a7f29a98f1146150e41c10e4a6f37a7f46fbc346fcbdb8a742d` for the 249-patch series, and was `sha256:0cda7eac27854f8bc1e5adcc8e30b9ddb6b23b64e4033fccee72a25194468cce` for the 248-patch series and `sha256:3b68732e8e1ac4d877db2890f96c4668efdb31d6bf7d559ca4d8055cd1533efb` before d8000 008. The tested configuration uses the pinned Mesa commit `5a07217f034b3e50d8c7c7794f97a2df1742613b` (tree `59c973a3c38cfd41db3f068862465b4422f9ebea`). The 246-patch baseline, the 247-patch candidate and the 248-patch series all applied without offsets or fuzz and passed Android arm64 ABI checks. The 249-patch series passed the strict replay and a rebuild from the replayed tree reproduced the library byte for byte. The earlier 246-patch validation build had stripped library SHA-256 `026740b0c620e98d58b1ec8d4d07510e86f57c383f74bd17ef8f4cc03923613d`; the 248-patch library is `3de16c8834a55af0596d062252ec1d8e371f8a017689fa375d1843ae803f4808` and the 249-patch library is `665a025ff213e9b9949a1d6be166476d1c94b454e74d211103abe53e6d90f79e`. The digest is taken over file bytes, so compute it from LF content; a checkout with CRLF line endings gives a different value.
 
-The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md) use a separate profile. Patches 007, 008 and 009 are applied and hashed only for `d8000-universal`; the other seven profiles keep their patch selection and artifact IDs.
+The [experimental MT6897 build and game register](G615-MT6897-8300-ADAPTATION.md) use a separate profile. Patches 007 through 010 are applied and hashed only for `d8000-universal`. The other seven profiles keep their patch selection and artifact IDs.
+
+## Attachmentless draws on kbase v10 (patch 010)
+
+A pass without attachments can declare more layers than its draws use. A 32768 by 32768 pass with 256 layers required 32 tiler descriptors on v10. On the tested phone, a six-vertex draw in such a pass was followed by a CSF tiler heap OOM and stalled display fences.
+
+When a new primary context has no attachments, multiview or rendering flags, and the declared layer count exceeds one tiler descriptor, PanVK checks the rasterizing vertex shader. If the shader cannot write Layer, only layer zero can receive primitives. PanVK defers the other layers and still runs the draw. A subsequent layer writer or a request for a full context first finishes the narrow context and restores the original layer count. Generated preraster draws use the full path. Existing full contexts stay full. This leaves Vulkan limits, queue synchronization and heap settings unchanged.
+
+Run `python3 scripts/test-d8000-attachmentless-layers.py "$MESA"` after applying the patches. The host test compiles the applied decision code with stubbed descriptor and split operations. It checks layer counts 1 through 256, eligibility, transitions, error returns and unchanged behavior on v11 and v12.
+
+On MT6896 (Mali-G610 MC6, kbase 1.5), Need for Speed Rivals reached its title screen twice in GameHub. The first session ran for about seven minutes including police training and a short drive. Both sessions exited through GameHub. No tiler heap OOM, display fence timeout, device loss or reboot was observed on these runs. Other devices, prolonged gameplay and passes that actually write to all 256 layers remain untested on hardware.
 
 ## Device selection
 
